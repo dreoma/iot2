@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: iot_user
       POSTGRES_PASSWORD: iot_password
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U iot_user -d iot_core"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U iot_user -d iot_core"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -21,7 +21,7 @@ services:
       POSTGRES_USER: rules_user
       POSTGRES_PASSWORD: rules_password
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rules_user -d iot_rules"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rules_user -d iot_rules"]
       interval: 2s
       timeout: 3s
       retries: 20
