@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: timescale/timescaledb:2.32.1-pg16
+    command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
     environment:
       POSTGRES_DB: iot_core
       POSTGRES_USER: iot_user
