@@ -2,6 +2,10 @@
 defineProps({ name: { type: String, required: true }, size: { type: Number, default: 22 } })
 
 const paths = {
+  sparkles: 'm12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3ZM20 2v4m-2-2h4M3 18v4m-2-2h4',
+  heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z',
+  planet: 'M5 7a8 8 0 1 1 12 10A8 8 0 0 1 5 7ZM4 10C-2 17 4 23 15 15S26 1 19 4M7 5l1 1m8 12 1 1',
+
   thermometer: 'M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0ZM12 8v10m5-11h3m-3 4h2',
   droplet: 'M12 3S5 10.3 5 15a7 7 0 0 0 14 0c0-4.7-7-12-7-12ZM9 15a3 3 0 0 0 3 3',
   bolt: 'M13 2 4 14h7l-1 8 10-13h-7l1-7Z',

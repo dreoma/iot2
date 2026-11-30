@@ -19,7 +19,7 @@ const chart = computed(() => {
 <template>
   <article class="device-card">
     <div class="device-card-top">
-      <span class="device-terminal-id">[ DEV_{{ String(device.id).padStart(3, '0') }} ]</span>
+      <span class="device-terminal-id">#{{ String(device.id).padStart(3, '0') }}</span>
       <span class="status-pill" :class="{ 'has-data': last }"><span></span>{{ last ? 'Есть данные' : 'Ожидает данные' }}</span>
     </div>
     <div class="device-identity">
@@ -32,7 +32,7 @@ const chart = computed(() => {
     <dl v-if="entries.length" class="mini-metrics">
       <div v-for="[key, value] in entries" :key="key"><dt>{{ fieldLabel(key) }}</dt><dd>{{ displayValue(value) }}</dd></div>
     </dl>
-    <div v-else class="card-no-metrics"><span class="ascii-wait" aria-hidden="true">. _ . _ . _ . _ . _ .</span>{{ last ? 'Измерение сохранено' : 'Ожидание первого сигнала' }}</div>
+    <div v-else class="card-no-metrics"><span class="signal-wait" aria-hidden="true"><Icon name="sparkles" :size="25" /></span>{{ last ? 'Измерение сохранено' : 'Ожидание первого сигнала' }}</div>
     <svg v-if="chart" class="mini-chart" viewBox="0 0 240 56" preserveAspectRatio="none"
       fill="none" aria-hidden="true">
       <polygon :points="chart.fill" fill="currentColor" opacity=".09" />

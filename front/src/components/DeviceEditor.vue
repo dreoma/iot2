@@ -68,7 +68,7 @@ defineExpose({ open, close: () => dialog.value?.close() })
 <template>
   <dialog ref="dialog" class="dialog device-dialog" aria-labelledby="device-editor-title" @cancel="busy && $event.preventDefault()">
     <form class="form-stack" @submit.prevent="save">
-      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'device.configure' : 'device.create' }}</p><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
+      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'СДЕЛАЕМ ЕЩЁ ЛУЧШЕ' : 'НОВЫЙ УЧАСТНИК КОМАНДЫ' }}</p><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
         <button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
       <p class="form-intro">Назовите устройство, выберите API и укажите поля его телеметрии.</p>
       <div class="form-columns">

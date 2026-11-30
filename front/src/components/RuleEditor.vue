@@ -65,7 +65,7 @@ defineExpose({ open, close: () => dialog.value?.close() })
 <template>
   <dialog ref="dialog" class="dialog rule-dialog" aria-labelledby="rule-editor-title" @cancel="busy && $event.preventDefault()">
     <form class="form-stack" @submit.prevent="save">
-      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'rule.update' : 'rule.create' }}</p><h2 id="rule-editor-title">{{ editing ? 'Изменить правило' : 'Новое правило' }}</h2></div><button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
+      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'НАСТРОИМ МАГИЮ' : 'НЕМНОГО АВТОМАТИЗАЦИИ' }}</p><h2 id="rule-editor-title">{{ editing ? 'Изменить правило' : 'Новое правило' }}</h2></div><button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
       <p class="form-intro">Когда условие выполнится, отправим уведомление в подключённые каналы.</p>
       <label class="field"><span>Устройство</span><select v-model="deviceId" required :disabled="busy" @change="changeDevice"><option v-for="item in devices" :key="item.id" :value="item.id">{{ item.name }} · #{{ item.id }}</option></select></label>
       <div class="condition-builder">
