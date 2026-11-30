@@ -1,5 +1,7 @@
 #include "rule_routes.h"
 #include "repositories/rule_repository.h"
+#include "services/auth.h"
+#include "services/api.h"
 
 #include <cmath>
 #include <set>
@@ -13,11 +15,7 @@ using Callback = std::function<void(const HttpResponsePtr &)>;
 
 void error(const Callback &done, HttpStatusCode status, const std::string &message)
 {
-    Json::Value body;
-    body["error"] = message;
-    auto response = HttpResponse::newHttpJsonResponse(body);
-    response->setStatusCode(status);
-    done(response);
+    api::error(done, status, message);
 }
 
 bool valid(const Json::Value &v)
@@ -35,6 +33,20 @@ bool valid(const Json::Value &v)
     return v["operator"] != "delta" || v["threshold"].asDouble() > 0;
 }
 
+void withOwnedDevice(long long deviceId, long long userId, const Callback &done, std::function<void()> action)
+{
+    app().getDbClient("postgres")->execSqlAsync(
+        "SELECT 1 FROM user_devices WHERE device_id=$1 AND user_id=$2",
+        [done, action = std::move(action)](const Result &owner) {
+            if (owner.empty())
+                error(done, k404NotFound, "device not found");
+            else
+                action();
+        },
+        [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "main database unavailable"); },
+        deviceId, userId);
+}
+
 void save(long long id, const HttpRequestPtr &request, Callback done)
 {
     const auto body = request->getJsonObject();
@@ -44,60 +56,64 @@ void save(long long id, const HttpRequestPtr &request, Callback done)
         return;
     }
     const auto rule = *body;
-    // Владелец берётся из основной БД, а не из тела HTTP-запроса.
-    app().getDbClient("postgres")->execSqlAsync(
-        "SELECT user_id FROM user_devices WHERE device_id=$1",
-        [rule, id, done](const Result &owner) {
-            if (owner.empty()) { error(done, k404NotFound, "device or owner not found"); return; }
-            RuleRepository().save(id, owner[0]["user_id"].as<long long>(), rule,
-                [id, done](const Result &rows) {
-                    if (rows.empty()) { error(done, k404NotFound, "rule not found"); return; }
-                    auto response = HttpResponse::newHttpJsonResponse(ruleJson(rows[0]));
-                    response->setStatusCode(id == 0 ? k201Created : k200OK);
-                    done(response);
-                },
-                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable or invalid rule"); });
-        },
-        [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "main database unavailable"); },
-        rule["device_id"].asInt64());
+    const auto userId = auth::userId(request);
+    withOwnedDevice(rule["device_id"].asInt64(), userId, done, [rule, id, done, userId] {
+        RuleRepository().save(id, userId, rule,
+            [id, done](const Result &rows) {
+                if (rows.empty()) { error(done, k404NotFound, "rule not found"); return; }
+                auto response = HttpResponse::newHttpJsonResponse(ruleJson(rows[0]));
+                response->setStatusCode(id == 0 ? k201Created : k200OK);
+                done(response);
+            },
+            [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable or invalid rule"); });
+    });
 }
 
-void sendList(const Result &rows, const Callback &done)
+void sendList(const Result &rows, const Callback &done, const api::Page &page)
 {
     Json::Value values(Json::arrayValue);
     for (const auto &row : rows) values.append(ruleJson(row));
-    done(HttpResponse::newHttpJsonResponse(values));
+    done(api::listResponse(std::move(values), page));
 }
 }  // namespace
 
-void registerRuleRoutes()
+void registerRuleRoutes(const std::string &prefix)
 {
-    app().registerHandler("/rules",
-        [](const HttpRequestPtr &request, Callback &&done) { save(0, request, done); }, {Post});
-    app().registerHandler("/rules/{1}",
+    app().registerHandler(prefix + "/rules",
+        [](const HttpRequestPtr &request, Callback &&done) { save(0, request, done); }, {Post, "UserAuthFilter"});
+    app().registerHandler(prefix + "/rules/{1}",
         [](const HttpRequestPtr &request, Callback &&done, long long id) {
             if (id <= 0) { error(done, k400BadRequest, "positive rule id required"); return; }
             save(id, request, done);
-        }, {Put});
-    app().registerHandler("/devices/{1}/rules",
-        [](const HttpRequestPtr &, Callback &&done, long long id) {
-            RuleRepository().list(id,
-                [done](const Result &rows) { sendList(rows, done); },
-                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
-        }, {Get});
-    app().registerHandler("/rules/{1}",
-        [](const HttpRequestPtr &, Callback &&done, long long id) {
-            RuleRepository().remove(id,
+        }, {Put, "UserAuthFilter"});
+    app().registerHandler(prefix + "/devices/{1}/rules",
+        [](const HttpRequestPtr &request, Callback &&done, long long id) {
+            const auto page = api::pagination(request, done);
+            if (!page) return;
+            const auto userId = auth::userId(request);
+            withOwnedDevice(id, userId, done, [id, userId, done, page = *page] {
+                RuleRepository().list(id, userId,
+                    [done, page](const Result &rows) { sendList(rows, done, page); },
+                    [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); }, page.limit, page.offset);
+            });
+        }, {Get, "UserAuthFilter"});
+    app().registerHandler(prefix + "/rules/{1}",
+        [](const HttpRequestPtr &request, Callback &&done, long long id) {
+            RuleRepository().remove(id, auth::userId(request),
                 [done](const Result &rows) {
                     if (rows.empty()) { error(done, k404NotFound, "rule not found"); return; }
                     done(HttpResponse::newHttpResponse(k204NoContent, CT_APPLICATION_JSON));
                 },
                 [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
-        }, {Delete});
-    app().registerHandler("/users/{1}/notifications",
-        [](const HttpRequestPtr &, Callback &&done, long long id) {
+        }, {Delete, "UserAuthFilter"});
+    app().registerHandler(prefix + "/users/{1}/notifications",
+        [](const HttpRequestPtr &request, Callback &&done, long long id) {
+            if (id != auth::userId(request))
+                return error(done, k404NotFound, "user not found");
+            const auto page = api::pagination(request, done, 100);
+            if (!page) return;
             RuleRepository().notifications(id,
-                [done](const Result &rows) { sendList(rows, done); },
-                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
-        }, {Get});
+                [done, page = *page](const Result &rows) { sendList(rows, done, page); },
+                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); }, page->limit, page->offset);
+        }, {Get, "UserAuthFilter"});
 }

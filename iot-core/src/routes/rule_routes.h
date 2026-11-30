@@ -1,3 +1,5 @@
 #pragma once
 
-void registerRuleRoutes();
+#include <string>
+
+void registerRuleRoutes(const std::string &prefix = "");

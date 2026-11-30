@@ -66,20 +66,22 @@ TEST_F(TelemetryRepositoryTest, InsertsReadsRangesAndIsolatesPreviousOwner)
     const auto saved = await([&](auto done, auto fail) { repository.create(1, data, done, fail); });
     ASSERT_EQ(saved.size(), 1u);
     EXPECT_EQ(saved[0]["user_id"].as<long long>(), 1);
-    const auto all = await([&](auto done, auto fail) { repository.list(1, "", "", 100, 0, done, fail); });
+    const auto all = await([&](auto done, auto fail) { repository.list(1, 1, "", "", 100, 0, done, fail); });
     ASSERT_EQ(all.size(), 1u);
 
     db_->execSqlSync("INSERT INTO device_telemetry(device_id,user_id,data,received_at) VALUES "
                      "(1,1,'{\"temperature\":10}','2024-01-01T00:00:00Z'),"
                      "(1,1,'{\"temperature\":20}','2024-01-01T00:05:00Z')");
     const auto range = await([&](auto done, auto fail) {
-        repository.list(1, "2024-01-01T00:00:00Z", "2024-01-01T00:10:00Z", 1, 1, done, fail);
+        repository.list(1, 1, "2024-01-01T00:00:00Z", "2024-01-01T00:10:00Z", 1, 1, done, fail);
     });
     ASSERT_EQ(range.size(), 1u);
     EXPECT_NE(range[0]["data"].as<std::string>().find("10"), std::string::npos);
 
     db_->execSqlSync("UPDATE user_devices SET user_id=2 WHERE device_id=1");
-    const auto otherOwner = await([&](auto done, auto fail) { repository.list(1, "", "", 100, 0, done, fail); });
+    const auto formerOwner = await([&](auto done, auto fail) { repository.list(1, 1, "", "", 100, 0, done, fail); });
+    EXPECT_TRUE(formerOwner.empty());
+    const auto otherOwner = await([&](auto done, auto fail) { repository.list(1, 2, "", "", 100, 0, done, fail); });
     EXPECT_TRUE(otherOwner.empty());
     const auto missing = await([&](auto done, auto fail) { repository.create(999, data, done, fail); });
     EXPECT_TRUE(missing.empty());

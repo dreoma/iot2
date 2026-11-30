@@ -8,6 +8,32 @@ Rule engine и примеры API правил описаны в [iot-core/RULES
 На macOS нужен запущенный Docker Desktop. Drogon, OpenSSL и остальные C++
 библиотеки устанавливаются внутри образов; на Mac отдельно их ставить не нужно.
 
+## Структура проекта
+
+| Папка | Содержимое |
+| --- | --- |
+| `front/` | Vue-интерфейс IoT Studio и сборка Nginx |
+| `iot-core/` | C++ API, авторизация, устройства, телеметрия, правила и уведомления |
+| `http-adapter/` | Приём телеметрии и передача в Core по HTTPS с AES-GCM |
+| `common/crypto/` | Общие классы шифрования и расшифровки |
+| `iot-core/db/` | Схемы и миграции PostgreSQL/TimescaleDB |
+| `nginx/`, `scripts/`, `certs/` | HTTPS-вход, выпуск и локальное хранение сертификатов |
+| `postman/` | Коллекции запросов API |
+| `tests/` | Python-интеграция, C++ API-тесты, локальные заглушки и отдельный стенд |
+
+В `main` объединены ветки `front`, `front2`, `postman` и `time-serial-data`.
+История всех веток сохранена. REST API `/api/v1` работает с той же авторизацией,
+что и интерфейс. Старые пути API остаются совместимыми с интерфейсом и коллекциями.
+
+Основная база использует TimescaleDB поверх PostgreSQL 16. Миграция переводит
+существующую `device_telemetry` в hypertable, сохраняя записи и их ID.
+Представление `device_temperature_ts_10m` показывает среднюю температуру за 10 минут.
+Локальное представление `telemetry_temperature_10m` также группирует данные по
+владельцу и содержит минимум, максимум и число измерений. База правил остаётся
+на PostgreSQL 16. Миграции описаны в [iot-core/README.md](iot-core/README.md#сборка-сервиса).
+TimescaleDB в текущем окружении не проверен; перед миграцией существующего
+volume сделайте `pg_dump` и проверьте восстановление резервной копии.
+
 ## Запуск всех контейнеров
 
 Сначала один раз создайте локальные TLS-сертификаты:
@@ -15,28 +41,31 @@ Rule engine и примеры API правил описаны в [iot-core/RULES
 ```bash
 chmod +x scripts/generate-certs.sh
 ./scripts/generate-certs.sh
+# Сохраните существующие настройки, если .env уже есть.
 test -f .env || cp .env.example .env
 openssl rand -hex 32
-# Вставьте результат в TRAFFIC_KEY_HEX файла .env.
+# Для нового окружения вставьте результат в TRAFFIC_KEY_HEX файла .env.
+openssl rand -hex 32
+# Вставьте отдельный результат в IOT_PASSWORD_PEPPER_HEX, если он ещё не задан.
 docker compose up --build
 ```
 
 Для запуска в фоне: `docker compose up --build -d`.
 Проверка состояния: `docker compose ps`. Просмотр логов: `docker compose logs -f`.
 
-Compose настроен на TimescaleDB. При чистом запуске таблица
-`device_telemetry` создаётся как hypertable по `received_at`, а представление
-`telemetry_temperature_10m` агрегирует температуру по 10 минутам. Миграция
-`iot-core/db/telemetry_context.sql` переводит существующую таблицу без удаления
-данных в транзакции. Она ещё не проверена на настоящем TimescaleDB;
-перед запуском на существующем volume сделайте `pg_dump` и проверьте восстановление.
-`latest-pg16` не повышает major-версию PostgreSQL, но обновляет версию TimescaleDB.
+Веб-интерфейс IoT Studio доступен на https://localhost:8443/app/.
+В нём можно подтвердить регистрацию через Telegram-бота, задать пароль,
+войти по почте и паролю, добавить устройство и смотреть телеметрию.
+Для регистрации задайте `IOT_TELEGRAM_BOT_TOKEN` в `.env`; пароли защищены
+Argon2id с уникальной солью и отдельным секретом `IOT_PASSWORD_PEPPER_HEX`.
+Для браузера нужен доверенный локальный CA. Настройка сертификата и запуск
+Vue в режиме разработки описаны в [front/README.md](front/README.md).
+По умолчанию API опубликован на `127.0.0.1` через `IOT_BIND_ADDRESS`.
+Для доступа из LAN настройте адрес публикации и сертификат по
+[LOCAL_SETUP.md](LOCAL_SETUP.md#4-подготовить-https-сертификаты).
 
-После запуска можно проверить CRUD пользователей/устройств и шифрованную
-передачу телеметрии командой `./build/api-tests/api_tests`. Сборка тестов описана
-в разделе тестирования ниже; интеграционные тесты создают свои записи и удаляют
-их в успешных сценариях. При аварийном завершении старых тестов данные могут
-остаться; запускайте их только в отдельном тестовом окружении.
+Для интеграционной проверки регистрации, устройств и телеметрии используйте
+[локальный стенд с заглушкой Telegram и Mailpit](LOCAL_SETUP.md#8-проверить-тестами-без-реальных-рассылок).
 
 После запуска устройства отправляют телеметрию в адаптер:
 
@@ -46,21 +75,14 @@ curl -X POST http://127.0.0.1:8081/telemetry \
   -d '{"device_id":1,"data":{"temperature":22.5}}'
 ```
 
-Перед отправкой создайте пользователя и устройство через HTTPS API `iot-core`.
-Сертификат выдан для имени `core-tls`, поэтому при локальном запросе укажите
-это имя через `--resolve`:
-
-```bash
-curl --cacert certs/ca.crt --resolve core-tls:8443:127.0.0.1 \
-  -X POST https://core-tls:8443/users \
-  -H 'Content-Type: application/json' \
-  -d '{"mail":"user@example.com","telegram_id":123456789}'
-
-curl --cacert certs/ca.crt --resolve core-tls:8443:127.0.0.1 \
-  -X POST https://core-tls:8443/devices \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"esp32","user_id":1,"notifications_enabled":true}'
-```
+Перед отправкой [зарегистрируйте пользователя, войдите и создайте устройство через HTTPS API](iot-core/README.md#вход-и-доступ-к-api).
+API пользователей, устройств, правил и уведомлений требует
+`Authorization: Bearer <token>`, включая маршруты `/api/v1`.
+При настройке устройства `api_protocol` выбирает `http-json` или `https-encrypted`,
+а `telemetry_fields` задаёт имена, типы, единицы и обязательность полей.
+Неверная телеметрия отклоняется до сохранения и проверки правил; пустая схема
+принимает любой JSON-объект. Подробности — в
+[схеме полей устройства](iot-core/README.md#схема-полей-устройства).
 
 Arduino Nano V3.0 не имеет Wi-Fi. Промежуточный компьютер может читать
 newline-delimited JSON через USB и отправлять его адаптеру. Пример находится в
@@ -77,27 +99,38 @@ python3 examples/serial_to_http.py --port /dev/ttyUSB0 --device-id 1
 
 ## Тестирование
 
-Для нативной сборки тестов нужны CMake, компилятор C++20, Google Test, libcurl и OpenSSL.
+Для нативной сборки тестов нужны CMake, компилятор C++20, Google Test, libcurl,
+OpenSSL, nlohmann_json и поддержка потоков.
 
 ```bash
 cmake -S tests/api -B build/api-tests
-cmake --build build/api-tests -j2
-ctest --test-dir build/api-tests -L unit --output-on-failure
+cmake --build build/api-tests --target unit_tests -j2
+ctest --test-dir build/api-tests -L '^unit$' --output-on-failure
 ```
 
-Интеграционные тесты требуют отдельного запущенного стека. Обязательно отключите
-реальные рассылки через [tests/compose.local.yml](tests/compose.local.yml) до запуска.
+`unit_tests` имеет метку `unit` и работает без стека; `api_tests` имеет метку
+`integration`. Интеграционные тесты требуют отдельного запущенного стека.
+Используйте [tests/compose.local.yml](tests/compose.local.yml) с заглушкой Telegram
+и Mailpit по [инструкции стенда](LOCAL_SETUP.md#8-проверить-тестами-без-реальных-рассылок).
 Экспортируйте `TRAFFIC_KEY_HEX` с тем же значением, что в тестовом стеке; бинарник
 не читает `.env` автоматически.
 
 ```bash
-ctest --test-dir build/api-tests -L integration --output-on-failure
+cmake --build build/api-tests --target api_tests -j2
+IOT_TEST_CORE_URL=https://core-tls:18443 \
+IOT_TEST_CORE_RESOLVE=core-tls:18443:127.0.0.1 \
+IOT_TEST_ADAPTER_URL=http://127.0.0.1:18081 \
+IOT_TEST_TELEGRAM_URL=http://127.0.0.1:18085 \
+ctest --test-dir build/api-tests -L '^integration$' --output-on-failure
 ```
 
 Адреса тестов можно переопределить через `IOT_TEST_CORE_URL`,
-`IOT_TEST_ADAPTER_URL`, `IOT_TEST_CA_FILE`, `IOT_TEST_CORE_RESOLVE`.
+`IOT_TEST_ADAPTER_URL`, `IOT_TEST_CA_FILE`, `IOT_TEST_CORE_RESOLVE`,
+`IOT_TEST_TELEGRAM_URL`.
 Проверка сертификата остаётся включённой. API-тесты проверяют создание истории
 уведомлений, но не подтверждают фактическую SMTP/Telegram-доставку.
+Запускайте их только в отдельном тестовом окружении: при аварийном завершении
+созданные записи могут остаться.
 
 Дополнительный тест настоящих SQL-запросов: [tests/postgres/](tests/postgres/).
 Он требует Drogon и `IOT_TEST_PG_CONN`, создаёт собственную временную схему и
@@ -105,6 +138,8 @@ ctest --test-dir build/api-tests -L integration --output-on-failure
 TimescaleDB и не заменяет проверку гипертаблицы.
 
 ## API телеметрии
+
+Чтение истории требует Bearer-токен владельца устройства.
 
 - `GET /devices/{id}/telemetry?limit=100&offset=0&from=2024-01-01T00:00:00Z&to=2024-01-02T00:00:00Z`
 - `GET /devices/{id}/telemetry/temperature?limit=100&from=2024-01-01T00:00:00Z&to=2024-01-02T00:00:00Z`
@@ -116,21 +151,28 @@ TimescaleDB и не заменяет проверку гипертаблицы.
 совместимое поле `telemetry` ограничено последними 100 измерениями текущего
 владельца. Это не заменяет пользовательскую авторизацию.
 
-## Текущее состояние аудита
+## Состояние проверки и ограничения
 
-Нативная сборка C++ проверена; Docker/TimescaleDB пока не проверены. Полный
-список выполненных проверок и незакрытых требований — в [AUDIT_STATUS.md](AUDIT_STATUS.md).
-По умолчанию порты опубликованы только на `127.0.0.1`: полноценная аутентификация
-пользователей/устройств и защита от replay пока отсутствуют. Не публикуйте API
-в недоверенную сеть. Созданные уведомления пока не являются подтверждением доставки.
+При разрешении этого merge тесты не запускались. Docker в текущем окружении
+отсутствует; сборка контейнеров и работа TimescaleDB не проверены. Старый результат
+45 API-тестов не подтверждает работоспособность текущей объединённой main.
+Пользовательская авторизация реализована. Приём JSON адаптером по `device_id`
+не аутентифицирует отдельное устройство; AES-GCM сам по себе не защищает от replay.
+По умолчанию порты API опубликованы только на `127.0.0.1`.
+Созданные уведомления являются историей срабатываний, а не подтверждением доставки.
 
 ## Как работает защита трафика
 
 `http-adapter` сначала сериализует `device_id` и `data` и шифрует их классом
 `Encoder` алгоритмом AES-256-GCM. В запрос передаётся только Base64-пакет из
 случайного nonce, authentication tag и шифротекста. В `iot-core` класс `Decoder`
-проверяет tag и только после этого расшифровывает данные. Подмена либо изменение
-данных не пройдут проверку GCM.
+проверяет tag и выдаёт расшифрованные данные только после успешной проверки.
+Подмена либо изменение данных не пройдут проверку GCM.
+
+Ключ проверяется при создании `Encoder`/`Decoder`: ровно 64 hex-символа (32 байта).
+Декодер отклоняет некорректный и неканонический Base64 и пакеты короче 28 байт
+(12 байт nonce и 16 байт tag). Ошибки OpenSSL проверяются, а расшифрованный
+текст возвращается вызывающему коду только после успешной проверки tag.
 
 Дополнительно адаптер пересылает данные только по `https://core-tls:8443`.
 Контейнер `core-tls` является TLS-входом перед `iot-core`. Скрипт создаёт

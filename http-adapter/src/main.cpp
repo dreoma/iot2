@@ -57,7 +57,7 @@ HttpResponsePtr forwardTelemetry(long long deviceId, const Json::Value &data)
 
     const auto core = coreUrl();
     const auto ca = caFile();
-    const auto url = core + "/telemetry/encrypted";
+    const auto url = core + "/api/v1/telemetry";
     struct curl_slist *headers = curl_slist_append(nullptr, "Content-Type: application/json");
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);

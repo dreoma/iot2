@@ -8,3 +8,6 @@ build-*/
 .deps/
 **/__pycache__/
 **/*.log
+front/node_modules
+front/dist
+**/node_modules

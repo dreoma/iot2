@@ -6,7 +6,7 @@ api-tests:
   image: ubuntu:24.04
   before_script:
     - apt-get update -qq
-    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libcurl4-openssl-dev libgtest-dev libssl-dev
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libcurl4-openssl-dev libgtest-dev libssl-dev nlohmann-json3-dev
   script:
     - cmake -S tests/api -B build/api-tests -DCMAKE_BUILD_TYPE=Release
     - cmake --build build/api-tests -j2

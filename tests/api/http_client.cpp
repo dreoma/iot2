@@ -28,7 +28,8 @@ HttpResponse HttpClient::request(
     const std::string& url,
     const std::string& body,
     const std::string& caFile,
-    const std::string& resolve
+    const std::string& resolve,
+    const std::string& token
 )
 {
     CURL* curl = curl_easy_init();
@@ -46,6 +47,9 @@ HttpResponse HttpClient::request(
         "Content-Type: application/json"
     );
 
+    if (!token.empty())
+        headers = curl_slist_append(headers, ("Authorization: Bearer " + token).c_str());
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 
@@ -131,37 +135,41 @@ HttpResponse HttpClient::request(
 HttpResponse HttpClient::get(
     const std::string& url,
     const std::string& caFile,
-    const std::string& resolve
+    const std::string& resolve,
+    const std::string& token
 )
 {
-    return request("GET", url, "", caFile, resolve);
+    return request("GET", url, "", caFile, resolve, token);
 }
 
 HttpResponse HttpClient::post(
     const std::string& url,
     const std::string& body,
     const std::string& caFile,
-    const std::string& resolve
+    const std::string& resolve,
+    const std::string& token
 )
 {
-    return request("POST", url, body, caFile, resolve);
+    return request("POST", url, body, caFile, resolve, token);
 }
 
 HttpResponse HttpClient::put(
     const std::string& url,
     const std::string& body,
     const std::string& caFile,
-    const std::string& resolve
+    const std::string& resolve,
+    const std::string& token
 )
 {
-    return request("PUT", url, body, caFile, resolve);
+    return request("PUT", url, body, caFile, resolve, token);
 }
 
 HttpResponse HttpClient::del(
     const std::string& url,
     const std::string& caFile,
-    const std::string& resolve
+    const std::string& resolve,
+    const std::string& token
 )
 {
-    return request("DELETE", url, "", caFile, resolve);
+    return request("DELETE", url, "", caFile, resolve, token);
 }

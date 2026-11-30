@@ -1,0 +1,100 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { errorMessage, request } from '../api.js'
+import { fieldTypes, protocols, sampleData } from '../device-config.js'
+import Icon from './Icon.vue'
+
+const props = defineProps({ token: { type: String, required: true } })
+const emit = defineEmits(['saved', 'auth-error'])
+const dialog = ref(null)
+const editing = ref(null)
+const name = ref('')
+const protocol = ref('http-json')
+const notifications = ref(true)
+const fields = ref([])
+const busy = ref(false)
+const error = ref('')
+let fieldId = 0
+const presets = [
+  { name: 'temperature', type: 'number', unit: '°C', label: 'Температура' },
+  { name: 'humidity', type: 'number', unit: '%', label: 'Влажность' },
+  { name: 'voltage', type: 'number', unit: 'V', label: 'Напряжение' },
+  { name: 'active', type: 'boolean', unit: '', label: 'Состояние' },
+]
+const schema = computed(() => fields.value.map(({ key, ...field }) => ({ ...field, name: field.name.trim(), unit: field.unit.trim() })))
+const preview = computed(() => JSON.stringify({ device_id: editing.value?.id ?? '<после создания>', data: sampleData(schema.value.filter((f) => f.name)) }, null, 2))
+function addField(preset = {}) {
+  if (fields.value.length >= 32) return
+  fields.value.push({ key: ++fieldId, name: '', type: 'number', unit: '', required: true, ...preset })
+}
+function open(device = null) {
+  editing.value = device
+  name.value = device?.name || ''
+  protocol.value = device?.api_protocol || 'http-json'
+  notifications.value = device?.notifications_enabled ?? true
+  fields.value = (device?.telemetry_fields || []).map((field) => ({ required: true, unit: '', ...field, key: ++fieldId }))
+  error.value = ''
+  dialog.value.showModal()
+}
+async function save() {
+  if (busy.value) return
+  error.value = ''
+  if (!name.value.trim()) { error.value = 'Введите название устройства.'; return }
+  if (new TextEncoder().encode(name.value.trim()).length > 200) { error.value = 'Название должно занимать не больше 200 байт.'; return }
+  const names = schema.value.map((field) => field.name)
+  if (names.some((field) => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(field))) {
+    error.value = 'Ключ поля: латинские буквы, цифры и _. Начните с буквы или _. До 64 символов.'; return
+  }
+  if (new Set(names).size !== names.length) { error.value = 'Имена полей не должны повторяться.'; return }
+  if (schema.value.some((f) => new TextEncoder().encode(f.unit).length > 32)) { error.value = 'Сократите единицы измерения до 32 байт.'; return }
+  const currentToken = props.token
+  busy.value = true
+  try {
+    const saved = await request(editing.value ? `/devices/${editing.value.id}` : '/devices', {
+      method: editing.value ? 'PUT' : 'POST', token: currentToken,
+      body: { name: name.value.trim(), api_protocol: protocol.value, telemetry_fields: schema.value, notifications_enabled: notifications.value },
+    })
+    if (currentToken !== props.token) return
+    dialog.value.close()
+    emit('saved', saved, Boolean(editing.value))
+  } catch (cause) {
+    if (cause.status === 401) emit('auth-error', cause, currentToken)
+    else error.value = errorMessage(cause, { 400: 'Проверьте название и схему полей.', 409: 'Не удалось сохранить устройство. Проверьте данные.' })
+  } finally { busy.value = false }
+}
+defineExpose({ open, close: () => dialog.value?.close() })
+</script>
+
+<template>
+  <dialog ref="dialog" class="dialog device-dialog" aria-labelledby="device-editor-title" @cancel="busy && $event.preventDefault()">
+    <form class="form-stack" @submit.prevent="save">
+      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'СДЕЛАЕМ ЕЩЁ ЛУЧШЕ' : 'НОВЫЙ УЧАСТНИК КОМАНДЫ' }}</p><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
+        <button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
+      <p class="form-intro">Назовите устройство, выберите API и укажите поля его телеметрии.</p>
+      <div class="form-columns">
+        <label class="field"><span>Название устройства <span class="required">*</span></span><input v-model="name" placeholder="Например, датчик в серверной" maxlength="200" required autofocus :disabled="busy" /></label>
+        <label class="field"><span>API подключения</span><select v-model="protocol" :disabled="busy"><option v-for="p in protocols" :key="p.id" :value="p.id">{{ p.label }}</option></select><small>{{ protocols.find((p) => p.id === protocol)?.detail }}</small></label>
+      </div>
+      <section class="schema-editor" aria-labelledby="fields-title">
+        <div class="section-heading"><div><h3 id="fields-title">Поля телеметрии</h3><p class="subtle">Какие значения отправляет устройство</p></div><span class="mono-label">{{ fields.length }}/32</span></div>
+        <div class="preset-list"><span>Быстро добавить:</span><button v-for="preset in presets" :key="preset.name" type="button" class="preset-button" :disabled="busy || fields.length >= 32 || fields.some((f) => f.name === preset.name)" @click="addField({ name: preset.name, type: preset.type, unit: preset.unit })">+ {{ preset.label }}</button></div>
+        <div v-if="fields.length" class="schema-rows">
+          <div v-for="(field, index) in fields" :key="field.key" class="schema-row">
+            <label class="field"><span>Ключ поля</span><input v-model="field.name" :aria-label="`Ключ поля ${index + 1}`" placeholder="temperature" maxlength="64" :disabled="busy" required /></label>
+            <label class="field"><span>Тип</span><select v-model="field.type" :aria-label="`Тип поля ${index + 1}`" :disabled="busy"><option v-for="type in fieldTypes" :key="type.id" :value="type.id">{{ type.label }}</option></select></label>
+            <label class="field"><span>Единица</span><input v-model="field.unit" :aria-label="`Единица поля ${index + 1}`" placeholder="°C" maxlength="32" :disabled="busy" /></label>
+            <label class="checkbox schema-required" :title="'Обязательное поле'"><input v-model="field.required" type="checkbox" :disabled="busy" :aria-label="`Поле ${index + 1} обязательно`" /><span>Обяз.</span></label>
+            <button type="button" class="icon-button remove-field" :aria-label="`Удалить поле ${index + 1}`" :disabled="busy" @click="fields.splice(index, 1)"><Icon name="close" :size="17" /></button>
+          </div>
+        </div>
+        <p v-else class="schema-empty">[ ] Схема не задана — принимаются любые JSON-поля.</p>
+        <button type="button" class="text-button add-field" :disabled="busy || fields.length >= 32" @click="addField()">+ Добавить поле</button>
+        <p v-if="fields.length" class="subtle schema-hint">Сервер проверяет типы, обязательные поля и отклоняет незнакомые ключи.</p>
+      </section>
+      <details class="payload-preview"><summary>Предпросмотр данных <span>JSON</span></summary><pre>{{ preview }}</pre><p v-if="protocol === 'https-encrypted'" class="subtle">Для прямого HTTPS API этот JSON шифруется AES-256-GCM и передаётся в поле payload.</p></details>
+      <label class="checkbox"><input v-model="notifications" type="checkbox" :disabled="busy" /><span>Разрешить уведомления по правилам</span></label>
+      <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      <div class="dialog-actions"><button type="button" class="button secondary" :disabled="busy" @click="dialog.close()">Отмена</button><button class="button primary" :disabled="busy">{{ busy ? 'Сохранение…' : editing ? 'Сохранить изменения' : 'Создать устройство' }}</button></div>
+    </form>
+  </dialog>
+</template>

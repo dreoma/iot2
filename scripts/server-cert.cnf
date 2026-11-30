@@ -1,5 +1,5 @@
 # Local HTTPS server extensions; compatible with OpenSSL 1.1.1 and 3.x.
-subjectAltName=DNS:core-tls,DNS:localhost,IP:127.0.0.1
+subjectAltName=$ENV::IOT_CERT_SUBJECT_ALT_NAME
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth

@@ -9,6 +9,7 @@ find_package(GTest REQUIRED)
 find_package(CURL REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 enable_testing()
 
@@ -29,6 +30,7 @@ target_link_libraries(api_tests PRIVATE
     GTest::gtest
     CURL::libcurl
     OpenSSL::Crypto
+    nlohmann_json::nlohmann_json
 )
 
 target_include_directories(api_tests PRIVATE

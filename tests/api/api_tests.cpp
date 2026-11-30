@@ -8,82 +8,107 @@
 #include <stdexcept>
 #include "http_client.h"
 #include "encoder.h"
+#include <nlohmann/json.hpp>
 
 namespace
 {
-std::string testSetting(const char *name, const char *fallback)
+std::string setting(const char *name, const char *fallback)
 {
-    const char *value = std::getenv(name);
+    const auto value = std::getenv(name);
     return value ? value : fallback;
 }
+const std::string ADAPTER_URL = setting("IOT_TEST_ADAPTER_URL", "http://127.0.0.1:18081");
 
-const std::string ADAPTER_URL =
-    testSetting("IOT_TEST_ADAPTER_URL", "http://127.0.0.1:8081");
-
-const std::string CORE_URL =
-    testSetting("IOT_TEST_CORE_URL", "https://core-tls:8443");
+const std::string CORE_URL = setting("IOT_TEST_CORE_URL", "https://core-tls:18443");
 
 const std::string CA_FILE =
-    testSetting("IOT_TEST_CA_FILE", "certs/ca.crt");
+    setting("IOT_TEST_CA_FILE", "certs/ca.crt");
 
-const std::string CORE_RESOLVE =
-    testSetting("IOT_TEST_CORE_RESOLVE", "core-tls:8443:127.0.0.1");
+const std::string CORE_RESOLVE = setting("IOT_TEST_CORE_RESOLVE", "core-tls:18443:127.0.0.1");
+const std::string TELEGRAM_URL = setting("IOT_TEST_TELEGRAM_URL", "http://127.0.0.1:18085");
+using Json = nlohmann::json;
+std::string activeToken;
+struct TestUser { long long id; std::string token; };
+std::vector<TestUser> testUsers;
+std::string baselineToken;
 
-HttpResponse corePost(
-    const std::string& path,
-    const std::string& body
-)
+HttpResponse rawCore(const std::string &method, const std::string &path,
+                     const std::string &body = "", const std::string &token = "")
 {
-    return HttpClient::post(
-        CORE_URL + path,
-        body,
-        CA_FILE,
-        CORE_RESOLVE
-    );
+    return HttpClient::request(method, CORE_URL + path, body, CA_FILE, CORE_RESOLVE, token);
 }
 
-std::string encryptForCore(const std::string& plaintext)
+HttpResponse registerUser(const std::string &body)
 {
-    const char* key = std::getenv("TRAFFIC_KEY_HEX");
-
-    if (key == nullptr)
-        throw std::runtime_error(
-            "TRAFFIC_KEY_HEX environment variable is missing"
-        );
-
-    const Encoder encoder(key);
-
-    return encoder.encrypt(plaintext);
-}
-HttpResponse coreGet(const std::string& path)
-{
-    return HttpClient::get(
-        CORE_URL + path,
-        CA_FILE,
-        CORE_RESOLVE
-    );
-}
-
-HttpResponse corePut(
-    const std::string& path,
-    const std::string& body
-)
-{
-    return HttpClient::put(
-        CORE_URL + path,
-        body,
-        CA_FILE,
-        CORE_RESOLVE
-    );
+    const auto input = Json::parse(body);
+    const std::string password = "API integration test password";
+    auto started = rawCore("POST", "/auth/register/start", Json{{"mail", input.at("mail")}}.dump());
+    if (started.status != 201) return started;
+    const auto attempt = Json::parse(started.body);
+    const std::string registrationToken = attempt.at("registration_token");
+    const std::string link = attempt.at("telegram_url");
+    const auto payload = link.substr(link.find("?start=") + 7);
+    auto confirmed = HttpClient::post(TELEGRAM_URL + "/start",
+        Json{{"user_id", input.at("telegram_id")}, {"payload", payload}}.dump());
+    if (confirmed.status != 200) throw std::runtime_error(confirmed.body);
+    bool ready = false;
+    for (int i = 0; i < 60; ++i)
+    {
+        const auto status = rawCore("GET", "/auth/register/status", "", registrationToken);
+        if (status.status == 200 && Json::parse(status.body).at("telegram_confirmed").get<bool>())
+        { ready = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!ready) throw std::runtime_error("Telegram registration timed out");
+    const auto created = rawCore("POST", "/users", Json{{"password", password}}.dump(), registrationToken);
+    if (created.status != 201) return created;
+    const auto login = rawCore("POST", "/auth/login",
+        Json{{"mail", input.at("mail")}, {"password", password}}.dump());
+    if (login.status != 200) throw std::runtime_error(login.body);
+    activeToken = Json::parse(login.body).at("token");
+    testUsers.push_back({Json::parse(created.body).at("id").get<long long>(), activeToken});
+    return created;
 }
 
-HttpResponse coreDelete(const std::string& path)
+void ensureSession()
 {
-    return HttpClient::del(
-        CORE_URL + path,
-        CA_FILE,
-        CORE_RESOLVE
-    );
+    if (!activeToken.empty()) return;
+    if (!baselineToken.empty()) { activeToken = baselineToken; return; }
+    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto user = registerUser(Json{{"mail", "api-baseline-" + std::to_string(stamp) + "@example.com"},
+                                        {"telegram_id", stamp}}.dump());
+    if (user.status != 201) throw std::runtime_error(user.body);
+    baselineToken = activeToken;
+}
+
+HttpResponse corePost(const std::string &path, const std::string &body)
+{
+    if (path != "/users" && !path.starts_with("/telemetry")) ensureSession();
+    return rawCore("POST", path, body, activeToken);
+}
+std::string encryptForCore(const std::string &plaintext)
+{
+    const char *key = std::getenv("TRAFFIC_KEY_HEX");
+    if (!key) throw std::runtime_error("TRAFFIC_KEY_HEX environment variable is missing");
+    return Encoder(key).encrypt(plaintext);
+}
+HttpResponse coreGet(const std::string &path)
+{
+    ensureSession();
+    return rawCore("GET", path, "", activeToken);
+}
+HttpResponse corePut(const std::string &path, const std::string &body)
+{
+    ensureSession();
+    return rawCore("PUT", path, body, activeToken);
+}
+HttpResponse coreDelete(const std::string &path)
+{
+    ensureSession();
+    const auto response = rawCore("DELETE", path, "", activeToken);
+    if (response.status == 204 && path.starts_with("/users/")) activeToken = baselineToken;
+    return response;
 }
 
 long long extractId(const std::string& body)
@@ -100,23 +125,46 @@ long long extractId(const std::string& body)
 }
 }
 
-// Проверяем Adapter.
+// Проверяем защищённые запросы телеметрии с обоими префиксами API.
+
+TEST(TelemetryQueryApiTest, RequiresSession)
+{
+    for (const std::string prefix : {"", "/api/v1"})
+        for (const std::string suffix : {"/telemetry", "/telemetry/temperature"})
+        {
+            const auto response = rawCore("GET", prefix + "/devices/0" + suffix);
+            ASSERT_EQ(response.status, 401) << response.body;
+            EXPECT_EQ(Json::parse(response.body).at("error").at("code"), "UNAUTHORIZED");
+        }
+}
 
 TEST(TelemetryQueryApiTest, RejectsMalformedPaginationAndDates)
 {
-    for (const auto *query : {"limit=10abc", "limit=0", "limit=501", "offset=-1",
-                              "offset=100001", "from=2023-02-29T00:00:00Z",
-                              "from=2024-02-01T00:00:00Z&to=2024-01-01T00:00:00Z"})
-    {
-        const auto response = coreGet(std::string("/devices/0/telemetry?") + query);
-        EXPECT_EQ(response.status, 400) << query << ": " << response.body;
-    }
+    for (const std::string prefix : {"", "/api/v1"})
+        for (const std::string suffix : {"/telemetry", "/telemetry/temperature"})
+        {
+            const auto path = prefix + "/devices/0" + suffix;
+            for (const auto *query : {"limit=10abc", "limit=0", "limit=501", "offset=-1",
+                                      "offset=100001", "from=2023-02-29T00:00:00Z",
+                                      "from=2024-02-01T00:00:00Z&to=2024-01-01T00:00:00Z"})
+            {
+                const auto response = coreGet(path + "?" + query);
+                EXPECT_EQ(response.status, 400) << path << "?" << query << ": " << response.body;
+            }
+            if (suffix == "/telemetry/temperature")
+                EXPECT_EQ(coreGet(path + "?offset=1").status, 400);
+        }
 }
 
 TEST(TelemetryQueryApiTest, ReturnsNotFoundForMissingDevice)
 {
-    EXPECT_EQ(coreGet("/devices/0/telemetry").status, 404);
-    EXPECT_EQ(coreGet("/devices/0/telemetry/temperature").status, 404);
+    for (const std::string prefix : {"", "/api/v1"})
+        for (const std::string suffix : {"/telemetry", "/telemetry/temperature"})
+        {
+            const auto path = prefix + "/devices/0" + suffix;
+            const auto response = coreGet(path);
+            EXPECT_EQ(response.status, 404) << path << ": " << response.body;
+        }
 }
 
 TEST(TelemetryQueryApiTest, ReadsStoredMeasurementsWithRangeAndOffset)
@@ -131,43 +179,77 @@ TEST(TelemetryQueryApiTest, ReadsStoredMeasurementsWithRangeAndOffset)
         {
             try
             {
-                if (device) coreDelete("/devices/" + std::to_string(device));
+                if (device) coreDelete("/api/v1/devices/" + std::to_string(device));
                 if (user) coreDelete("/users/" + std::to_string(user));
             }
             catch (...) {}  // Cleanup must not terminate a failed test.
         }
     } cleanup;
-    const auto user = corePost("/users", "{\"mail\":\"query-" + std::to_string(stamp) +
-        "@example.com\",\"telegram_id\":" + std::to_string(stamp) + "}");
+    const auto user = registerUser(Json{{"mail", "query-" + std::to_string(stamp) + "@example.com"},
+                                        {"telegram_id", stamp}}.dump());
     ASSERT_EQ(user.status, 201) << user.body;
     cleanup.user = extractId(user.body);
-    const auto device = corePost("/devices", "{\"name\":\"query-test\",\"user_id\":" +
-        std::to_string(cleanup.user) + "}");
+    const auto device = corePost("/api/v1/devices", Json{{"name", "query-test"}}.dump());
     ASSERT_EQ(device.status, 201) << device.body;
     cleanup.device = extractId(device.body);
     const auto deviceId = std::to_string(cleanup.device);
     std::vector<long long> ids;
     for (int value : {20, 25})
     {
-        const auto encrypted = encryptForCore("{\"device_id\":" + deviceId +
-            ",\"data\":{\"temperature\":" + std::to_string(value) + ",\"humidity\":48.2}}");
-        const auto saved = corePost("/telemetry/encrypted", "{\"payload\":\"" + encrypted + "\"}");
+        const auto encrypted = encryptForCore(Json{{"device_id", cleanup.device},
+            {"data", {{"temperature", value}, {"humidity", 48.2}}}}.dump());
+        const auto saved = corePost("/api/v1/telemetry", Json{{"payload", encrypted}}.dump());
         ASSERT_EQ(saved.status, 201) << saved.body;
         ids.push_back(extractId(saved.body));
     }
-    const auto path = "/devices/" + deviceId + "/telemetry";
-    const auto latest = coreGet(path + "?limit=1&offset=0");
-    ASSERT_EQ(latest.status, 200) << latest.body;
-    EXPECT_EQ(extractId(latest.body), ids[1]);
-    const auto older = coreGet(path + "?limit=1&offset=1&from=2000-01-01T00:00:00Z&to=9999-01-01T00:00:00Z");
-    ASSERT_EQ(older.status, 200) << older.body;
-    EXPECT_EQ(extractId(older.body), ids[0]);
-    EXPECT_NE(older.body.find("48.2"), std::string::npos);
-    EXPECT_EQ(coreGet(path + "?offset=2").body, "[]");
-    const auto outside = coreGet(path + "?to=2000-01-01T00:00:00Z");
-    EXPECT_EQ(outside.status, 200);
-    EXPECT_EQ(outside.body, "[]");
+    for (const std::string prefix : {"", "/api/v1"})
+    {
+        const auto path = prefix + "/devices/" + deviceId + "/telemetry";
+        const auto latest = coreGet(path + "?limit=1&offset=0");
+        ASSERT_EQ(latest.status, 200) << latest.body;
+        const auto latestRows = Json::parse(latest.body);
+        ASSERT_TRUE(latestRows.is_array());
+        ASSERT_EQ(latestRows.size(), 1);
+        EXPECT_EQ(latestRows[0].at("id"), ids[1]);
+        const auto older = coreGet(path + "?limit=1&offset=1&from=2000-01-01T00:00:00Z&to=9999-01-01T00:00:00Z");
+        ASSERT_EQ(older.status, 200) << older.body;
+        const auto olderRows = Json::parse(older.body);
+        ASSERT_TRUE(olderRows.is_array());
+        ASSERT_EQ(olderRows.size(), 1);
+        EXPECT_EQ(olderRows[0].at("id"), ids[0]);
+        EXPECT_EQ(olderRows[0].at("data").at("humidity"), 48.2);
+        const auto exhausted = coreGet(path + "?offset=2");
+        ASSERT_EQ(exhausted.status, 200) << exhausted.body;
+        EXPECT_EQ(Json::parse(exhausted.body), Json::array());
+        const auto outside = coreGet(path + "?to=2000-01-01T00:00:00Z");
+        ASSERT_EQ(outside.status, 200) << outside.body;
+        EXPECT_EQ(Json::parse(outside.body), Json::array());
+
+        const auto aggregate = coreGet(path + "/temperature?limit=10");
+        ASSERT_EQ(aggregate.status, 200) << aggregate.body;
+        const auto buckets = Json::parse(aggregate.body);
+        ASSERT_TRUE(buckets.is_array());
+        ASSERT_FALSE(buckets.empty());
+        long long samples = 0;
+        double temperatureSum = 0;
+        for (const auto &bucket : buckets)
+        {
+            EXPECT_EQ(bucket.at("device_id"), cleanup.device);
+            const auto count = bucket.at("sample_count").get<long long>();
+            samples += count;
+            temperatureSum += bucket.at("temperature_avg").get<double>() * count;
+            EXPECT_GE(bucket.at("temperature_min").get<double>(), 20);
+            EXPECT_LE(bucket.at("temperature_max").get<double>(), 25);
+        }
+        EXPECT_EQ(samples, 2);
+        EXPECT_DOUBLE_EQ(temperatureSum, 45);
+        const auto outsideAggregate = coreGet(path + "/temperature?to=2000-01-01T00:00:00Z");
+        ASSERT_EQ(outsideAggregate.status, 200) << outsideAggregate.body;
+        EXPECT_EQ(Json::parse(outsideAggregate.body), Json::array());
+    }
 }
+
+// Проверяем Adapter.
 
 TEST(AdapterApiTest, RejectsTelemetryWithoutDeviceId)
 {
@@ -191,14 +273,11 @@ TEST(DeviceApiTest, RejectsDeviceWithoutName)
     EXPECT_EQ(response.status, 400);
 }
 
-TEST(DeviceApiTest, RejectsDeviceWithoutUserId)
+TEST(DeviceApiTest, UsesAuthenticatedOwnerWithoutUserId)
 {
-    const auto response = corePost(
-        "/devices",
-        R"({"name":"API Test Device"})"
-    );
-
-    EXPECT_EQ(response.status, 400);
+    const auto response = corePost("/devices", R"({"name":"API Test Device"})");
+    ASSERT_EQ(response.status, 201) << response.body;
+    EXPECT_EQ(coreDelete("/devices/" + std::to_string(extractId(response.body))).status, 204);
 }
 
 TEST(DeviceApiTest, ListsDevices)
@@ -249,10 +328,7 @@ TEST(DeviceApiTest, SupportsDeviceCrud)
         R"({"telegram_id":)" + telegramId +
         R"(,"mail":")" + mail + R"("})";
 
-    const auto userResponse = corePost(
-        "/users",
-        userBody
-    );
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -381,11 +457,11 @@ TEST(UserApiTest, ReturnsNotFoundForUnknownUser)
     EXPECT_EQ(response.status, 404);
 }
 
-TEST(UserApiTest, RejectsUpdateWithoutRequiredFields)
+TEST(UserApiTest, RejectsUpdateOfUnknownUser)
 {
     const auto response = corePut("/users/0", "{}");
 
-    EXPECT_EQ(response.status, 400);
+    EXPECT_EQ(response.status, 404);
 }
 
 TEST(UserApiTest, ReturnsNotFoundWhenDeletingUnknownUser)
@@ -412,10 +488,7 @@ TEST(UserApiTest, SupportsUserCrud)
         R"({"telegram_id":)" + telegramId +
         R"(,"mail":")" + mail + R"("})";
 
-    const auto createResponse = corePost(
-        "/users",
-        createBody
-    );
+    const auto createResponse = registerUser(createBody);
 
     ASSERT_EQ(createResponse.status, 201)
         << createResponse.body;
@@ -439,15 +512,11 @@ TEST(UserApiTest, SupportsUserCrud)
 
     // 3. Изменяем пользователя.
 
-    const std::string updatedTelegramId =
-        std::to_string(timestamp + 1);
-
     const std::string updatedMail =
         "updated-" + telegramId + "@example.com";
 
     const std::string updateBody =
-        R"({"telegram_id":)" + updatedTelegramId +
-        R"(,"mail":")" + updatedMail + R"("})";
+        Json{{"mail", updatedMail}}.dump();
 
     const auto updateResponse = corePut(
         userPath,
@@ -571,10 +640,7 @@ TEST(AdapterApiTest, ForwardsTelemetryToCore)
         R"(,"mail":"telemetry-test-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost(
-        "/users",
-        userBody
-    );
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -689,10 +755,7 @@ TEST(RuleApiTest, SupportsRuleCrud)
         R"(,"mail":"rule-test-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost(
-        "/users",
-        userBody
-    );
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -800,10 +863,7 @@ TEST(NotificationApiTest, ListsNotificationsForExistingUser)
         R"(,"mail":"notification-test-)" + telegramId +
         R"(@example.com"})";
 
-    const auto createResponse = corePost(
-        "/users",
-        userBody
-    );
+    const auto createResponse = registerUser(userBody);
 
     ASSERT_EQ(createResponse.status, 201)
         << createResponse.body;
@@ -849,7 +909,7 @@ TEST(IntegrationApiTest, TelemetryTriggersRuleNotification)
         R"(,"mail":"integration-test-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost("/users", userBody);
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -1015,7 +1075,7 @@ TEST(IntegrationApiTest, SupportsAllRuleOperators)
         R"(,"mail":"operators-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost("/users", userBody);
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -1235,7 +1295,7 @@ TEST(IntegrationApiTest, DoesNotNotifyForUnmatchedOrDisabledRules)
         R"(,"mail":"negative-rule-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost("/users", userBody);
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201);
 
@@ -1467,10 +1527,7 @@ TEST(TelemetryApiTest, SavesDecryptedTelemetryToPostgreSQL)
         R"(,"mail":"encrypted-test-)" + telegramId +
         R"(@example.com"})";
 
-    const auto userResponse = corePost(
-        "/users",
-        userBody
-    );
+    const auto userResponse = registerUser(userBody);
 
     ASSERT_EQ(userResponse.status, 201)
         << userResponse.body;
@@ -1615,4 +1672,168 @@ TEST(TelemetryApiTest, RejectsTelemetryForUnknownDevice)
     );
 
     EXPECT_EQ(response.status, 404);
+}
+void cleanupTestUsers()
+{
+    for (const auto &user : testUsers)
+    {
+        const auto devices = rawCore("GET", "/devices", "", user.token);
+        if (devices.status != 200) continue;
+        for (const auto &device : Json::parse(devices.body))
+        {
+            const auto id = device.at("id").get<long long>();
+            const auto rules = rawCore("GET", "/devices/" + std::to_string(id) + "/rules", "", user.token);
+            if (rules.status == 200)
+                for (const auto &rule : Json::parse(rules.body))
+                    rawCore("DELETE", "/rules/" + std::to_string(rule.at("id").get<long long>()), "", user.token);
+            rawCore("DELETE", "/devices/" + std::to_string(id), "", user.token);
+        }
+        rawCore("DELETE", "/users/" + std::to_string(user.id), "", user.token);
+    }
+}
+
+TEST(VersionedApiTest, RequiresSessionAndReturnsStructuredErrors)
+{
+    const auto response = rawCore("GET", "/api/v1/devices");
+    ASSERT_EQ(response.status, 401);
+    const auto error = Json::parse(response.body).at("error");
+    EXPECT_EQ(error.at("code"), "UNAUTHORIZED");
+    EXPECT_EQ(error.at("status"), 401);
+    EXPECT_TRUE(error.at("message").is_string());
+}
+
+TEST(VersionedApiTest, PaginatesDevicesWithoutLosingTelemetry)
+{
+    ensureSession();
+    std::vector<long long> ids;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto created = corePost("/api/v1/devices", Json{{"name", "pagination-" + std::to_string(i)}}.dump());
+        ASSERT_EQ(created.status, 201) << created.body;
+        ids.push_back(Json::parse(created.body).at("id"));
+    }
+    const auto sent = HttpClient::post(ADAPTER_URL + "/telemetry",
+        Json{{"device_id", ids[1]}, {"data", {{"temperature", 23.5}}}}.dump());
+    ASSERT_EQ(sent.status, 201) << sent.body;
+    const auto first = coreGet("/api/v1/devices?page=1&limit=1");
+    const auto second = coreGet("/api/v1/devices?page=2&limit=1");
+    ASSERT_EQ(first.status, 200) << first.body;
+    ASSERT_EQ(second.status, 200) << second.body;
+    const auto a = Json::parse(first.body), b = Json::parse(second.body);
+    EXPECT_EQ(a.at("meta").at("page"), 1);
+    EXPECT_EQ(b.at("meta").at("limit"), 1);
+    ASSERT_EQ(a.at("data").size(), 1);
+    ASSERT_EQ(b.at("data").size(), 1);
+    EXPECT_EQ(a.at("data")[0].at("id"), ids[0]);
+    EXPECT_EQ(b.at("data")[0].at("id"), ids[1]);
+    ASSERT_FALSE(b.at("data")[0].at("telemetry").empty());
+    EXPECT_EQ(b.at("data")[0].at("telemetry")[0].at("data").at("temperature"), 23.5);
+    for (auto id : ids) EXPECT_EQ(coreDelete("/api/v1/devices/" + std::to_string(id)).status, 204);
+}
+
+TEST(VersionedApiTest, ValidatesPaginationWithoutServerErrors)
+{
+    for (const auto &query : {"page=0", "page=-1", "page=x", "page=2147483648", "page=2147483647&limit=100",
+                              "limit=0", "limit=101", "limit=", "limit=-1", "limit=2x"})
+    {
+        const auto response = coreGet(std::string("/api/v1/devices?") + query);
+        EXPECT_EQ(response.status, 400) << query << ": " << response.body;
+        if (response.status == 400)
+            EXPECT_EQ(Json::parse(response.body).at("error").at("code"), "VALIDATION_ERROR");
+    }
+}
+
+TEST(VersionedApiTest, KeepsLegacyListsAndPaginatesCurrentUser)
+{
+    EXPECT_TRUE(Json::parse(coreGet("/users").body).is_array());
+    const auto users = coreGet("/api/v1/users");
+    ASSERT_EQ(users.status, 200) << users.body;
+    EXPECT_EQ(Json::parse(users.body).at("data").size(), 1);
+    EXPECT_TRUE(Json::parse(coreGet("/api/v1/users?page=2&limit=1").body).at("data").empty());
+}
+
+TEST(VersionedApiTest, DoesNotTrustUserIdFromQueryOrBody)
+{
+    ensureSession();
+    const auto ownerToken = activeToken;
+    const auto created = corePost("/api/v1/devices", R"({"name":"private-device"})");
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto device = Json::parse(created.body);
+    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto other = registerUser(Json{{"mail", "other-api-" + std::to_string(stamp) + "@example.com"},
+                                         {"telegram_id", stamp}}.dump());
+    ASSERT_EQ(other.status, 201) << other.body;
+    const auto list = coreGet("/api/v1/devices?user_id=" + std::to_string(device.at("user_id").get<long long>()));
+    ASSERT_EQ(list.status, 200) << list.body;
+    EXPECT_TRUE(Json::parse(list.body).at("data").empty());
+    EXPECT_EQ(coreGet("/api/v1/devices/" + std::to_string(device.at("id").get<long long>())).status, 404);
+    const auto spoofed = corePost("/api/v1/devices", Json{{"name", "spoofed"}, {"user_id", device.at("user_id")}}.dump());
+    ASSERT_EQ(spoofed.status, 201) << spoofed.body;
+    EXPECT_EQ(Json::parse(spoofed.body).at("user_id"), Json::parse(other.body).at("id"));
+    activeToken = ownerToken;
+    EXPECT_EQ(coreDelete("/api/v1/devices/" + std::to_string(device.at("id").get<long long>())).status, 204);
+}
+
+TEST(DeviceConfigurationTest, PersistsSchemaAndKeepsItOnLegacyUpdates)
+{
+    ensureSession();
+    const Json fields = Json::array({{{"name", "temperature"}, {"type", "number"}, {"unit", "C"}, {"required", true}},
+                                     {{"name", "active"}, {"type", "boolean"}, {"required", false}}});
+    const auto created = corePost("/api/v1/devices", Json{{"name", "configured-sensor"}, {"api_protocol", "https-encrypted"}, {"telemetry_fields", fields}}.dump());
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto device = Json::parse(created.body);
+    const auto path = "/api/v1/devices/" + std::to_string(device.at("id").get<long long>());
+    EXPECT_EQ(device.at("api_protocol"), "https-encrypted");
+    EXPECT_EQ(device.at("telemetry_fields"), fields);
+    const auto updated = corePut(path, R"({"name":"renamed-sensor","notifications_enabled":false})");
+    ASSERT_EQ(updated.status, 200) << updated.body;
+    EXPECT_EQ(Json::parse(updated.body).at("telemetry_fields"), fields);
+    EXPECT_EQ(Json::parse(updated.body).at("api_protocol"), "https-encrypted");
+    const auto fetched = coreGet(path);
+    ASSERT_EQ(fetched.status, 200) << fetched.body;
+    EXPECT_EQ(Json::parse(fetched.body).at("telemetry_fields"), fields);
+    const auto reconfigured = corePut(path, R"({"name":"renamed-sensor","api_protocol":"http-json","telemetry_fields":[]})");
+    ASSERT_EQ(reconfigured.status, 200) << reconfigured.body;
+    EXPECT_TRUE(Json::parse(reconfigured.body).at("telemetry_fields").empty());
+    EXPECT_EQ(Json::parse(reconfigured.body).at("api_protocol"), "http-json");
+    EXPECT_EQ(coreDelete(path).status, 204);
+}
+
+TEST(DeviceConfigurationTest, RejectsInvalidAndDuplicateFieldDefinitions)
+{
+    for (const auto &body : {
+        R"({"name":"bad","api_protocol":"mqtt"})",
+        R"({"name":"bad","telemetry_fields":{}})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"unknown"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"number"},{"name":"temp","type":"string"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"bad-name","type":"number"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"number","required":"yes"}]})"
+    }) EXPECT_EQ(corePost("/api/v1/devices", body).status, 400) << body;
+}
+
+TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
+{
+    const Json fields = Json::array({{{"name", "temperature"}, {"type", "number"}},
+                                     {{"name", "active"}, {"type", "boolean"}, {"required", false}}});
+    const auto created = corePost("/devices", Json{{"name", "schema-sensor"}, {"telemetry_fields", fields}}.dump());
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto id = Json::parse(created.body).at("id").get<long long>();
+    const auto path = "/devices/" + std::to_string(id);
+    for (const auto &data : {Json{{"temperature", "hot"}}, Json{{"active", true}}, Json{{"temperature", 20}, {"other", 1}}, Json{{"temperature", 20}, {"active", 1}}})
+    {
+        const auto response = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", data}}.dump());
+        EXPECT_EQ(response.status, 400) << response.body;
+    }
+    EXPECT_TRUE(Json::parse(coreGet(path).body).at("telemetry").empty());
+    const auto rule = corePost("/rules", Json{{"device_id", id}, {"field", "temperature"}, {"operator", "gt"}, {"threshold", 30}, {"message", "schema trigger"}}.dump());
+    ASSERT_EQ(rule.status, 201) << rule.body;
+    for (const int temperature : {20, 35})
+    {
+        const auto saved = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", {{"temperature", temperature}}}}.dump());
+        ASSERT_EQ(saved.status, 201) << saved.body;
+        EXPECT_EQ(Json::parse(saved.body).at("notifications_created"), temperature == 35 ? 1 : 0);
+    }
+    EXPECT_EQ(coreDelete("/rules/" + std::to_string(Json::parse(rule.body).at("id").get<long long>())).status, 204);
+    EXPECT_EQ(coreDelete(path).status, 204);
 }

@@ -16,32 +16,37 @@ public:
         const std::string& url,
         const std::string& body = "",
         const std::string& caFile = "",
-        const std::string& resolve = ""
+        const std::string& resolve = "",
+        const std::string& token = ""
     );
 
     static HttpResponse get(
         const std::string& url,
         const std::string& caFile = "",
-        const std::string& resolve = ""
+        const std::string& resolve = "",
+        const std::string& token = ""
     );
 
     static HttpResponse post(
         const std::string& url,
         const std::string& body,
         const std::string& caFile = "",
-        const std::string& resolve = ""
+        const std::string& resolve = "",
+        const std::string& token = ""
     );
 
     static HttpResponse put(
         const std::string& url,
         const std::string& body,
         const std::string& caFile = "",
-        const std::string& resolve = ""
+        const std::string& resolve = "",
+        const std::string& token = ""
     );
 
     static HttpResponse del(
         const std::string& url,
         const std::string& caFile = "",
-        const std::string& resolve = ""
+        const std::string& resolve = "",
+        const std::string& token = ""
     );
 };
