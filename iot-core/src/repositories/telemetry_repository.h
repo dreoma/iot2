@@ -4,6 +4,7 @@
 #include <json/value.h>
 
 #include <functional>
+#include <string>
 
 class TelemetryRepository
 {
@@ -16,6 +17,11 @@ class TelemetryRepository
 
     void create(long long deviceId, const Json::Value &data,
                 Success onSuccess, Failure onFailure);
+    void list(long long deviceId, const std::string &from, const std::string &to,
+              int limit, int offset, Success onSuccess, Failure onFailure);
+    void aggregateTemperature(long long deviceId, const std::string &from,
+                              const std::string &to, int limit,
+                              Success onSuccess, Failure onFailure);
 
   private:
     drogon::orm::DbClientPtr db_;

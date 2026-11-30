@@ -6,19 +6,25 @@ using namespace drogon::orm;
 
 namespace
 {
-// Один запрос возвращает устройство, владельца и всю его телеметрию.
+// Один запрос возвращает устройство, владельца и последние 100 измерений.
 constexpr const char *kDevicesWithTelemetry = R"SQL(
 SELECT d.id, d.name, d.notifications_enabled, ud.user_id,
        COALESCE(
            json_agg(
                json_build_object('id', t.id, 'user_id', t.user_id, 'data', t.data, 'received_at', t.received_at)
-               ORDER BY t.received_at DESC
+               ORDER BY t.received_at DESC, t.id DESC
            ) FILTER (WHERE t.id IS NOT NULL),
            '[]'::json
        ) AS telemetry
 FROM devices d
 JOIN user_devices ud ON ud.device_id = d.id
-LEFT JOIN device_telemetry t ON t.device_id = d.id
+LEFT JOIN LATERAL (
+    SELECT id, user_id, data, received_at
+    FROM device_telemetry
+    WHERE device_id = d.id AND user_id = ud.user_id
+    ORDER BY received_at DESC, id DESC
+    LIMIT 100
+) t ON TRUE
 )SQL";
 }  // namespace
 

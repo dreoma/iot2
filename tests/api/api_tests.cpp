@@ -5,21 +5,29 @@
 #include <thread>
 #include <vector>
 #include <cstdlib>
+#include <stdexcept>
 #include "http_client.h"
+#include "encoder.h"
 
 namespace
 {
+std::string testSetting(const char *name, const char *fallback)
+{
+    const char *value = std::getenv(name);
+    return value ? value : fallback;
+}
+
 const std::string ADAPTER_URL =
-    "http://127.0.0.1:8081";
+    testSetting("IOT_TEST_ADAPTER_URL", "http://127.0.0.1:8081");
 
 const std::string CORE_URL =
-    "https://core-tls:8443";
+    testSetting("IOT_TEST_CORE_URL", "https://core-tls:8443");
 
 const std::string CA_FILE =
-    "certs/ca.crt";
+    testSetting("IOT_TEST_CA_FILE", "certs/ca.crt");
 
 const std::string CORE_RESOLVE =
-    "core-tls:8443:127.0.0.1";
+    testSetting("IOT_TEST_CORE_RESOLVE", "core-tls:8443:127.0.0.1");
 
 HttpResponse corePost(
     const std::string& path,
@@ -33,6 +41,7 @@ HttpResponse corePost(
         CORE_RESOLVE
     );
 }
+
 std::string encryptForCore(const std::string& plaintext)
 {
     const char* key = std::getenv("TRAFFIC_KEY_HEX");
@@ -92,6 +101,73 @@ long long extractId(const std::string& body)
 }
 
 // Проверяем Adapter.
+
+TEST(TelemetryQueryApiTest, RejectsMalformedPaginationAndDates)
+{
+    for (const auto *query : {"limit=10abc", "limit=0", "limit=501", "offset=-1",
+                              "offset=100001", "from=2023-02-29T00:00:00Z",
+                              "from=2024-02-01T00:00:00Z&to=2024-01-01T00:00:00Z"})
+    {
+        const auto response = coreGet(std::string("/devices/0/telemetry?") + query);
+        EXPECT_EQ(response.status, 400) << query << ": " << response.body;
+    }
+}
+
+TEST(TelemetryQueryApiTest, ReturnsNotFoundForMissingDevice)
+{
+    EXPECT_EQ(coreGet("/devices/0/telemetry").status, 404);
+    EXPECT_EQ(coreGet("/devices/0/telemetry/temperature").status, 404);
+}
+
+TEST(TelemetryQueryApiTest, ReadsStoredMeasurementsWithRangeAndOffset)
+{
+    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    struct Cleanup
+    {
+        long long user = 0;
+        long long device = 0;
+        ~Cleanup()
+        {
+            try
+            {
+                if (device) coreDelete("/devices/" + std::to_string(device));
+                if (user) coreDelete("/users/" + std::to_string(user));
+            }
+            catch (...) {}  // Cleanup must not terminate a failed test.
+        }
+    } cleanup;
+    const auto user = corePost("/users", "{\"mail\":\"query-" + std::to_string(stamp) +
+        "@example.com\",\"telegram_id\":" + std::to_string(stamp) + "}");
+    ASSERT_EQ(user.status, 201) << user.body;
+    cleanup.user = extractId(user.body);
+    const auto device = corePost("/devices", "{\"name\":\"query-test\",\"user_id\":" +
+        std::to_string(cleanup.user) + "}");
+    ASSERT_EQ(device.status, 201) << device.body;
+    cleanup.device = extractId(device.body);
+    const auto deviceId = std::to_string(cleanup.device);
+    std::vector<long long> ids;
+    for (int value : {20, 25})
+    {
+        const auto encrypted = encryptForCore("{\"device_id\":" + deviceId +
+            ",\"data\":{\"temperature\":" + std::to_string(value) + ",\"humidity\":48.2}}");
+        const auto saved = corePost("/telemetry/encrypted", "{\"payload\":\"" + encrypted + "\"}");
+        ASSERT_EQ(saved.status, 201) << saved.body;
+        ids.push_back(extractId(saved.body));
+    }
+    const auto path = "/devices/" + deviceId + "/telemetry";
+    const auto latest = coreGet(path + "?limit=1&offset=0");
+    ASSERT_EQ(latest.status, 200) << latest.body;
+    EXPECT_EQ(extractId(latest.body), ids[1]);
+    const auto older = coreGet(path + "?limit=1&offset=1&from=2000-01-01T00:00:00Z&to=9999-01-01T00:00:00Z");
+    ASSERT_EQ(older.status, 200) << older.body;
+    EXPECT_EQ(extractId(older.body), ids[0]);
+    EXPECT_NE(older.body.find("48.2"), std::string::npos);
+    EXPECT_EQ(coreGet(path + "?offset=2").body, "[]");
+    const auto outside = coreGet(path + "?to=2000-01-01T00:00:00Z");
+    EXPECT_EQ(outside.status, 200);
+    EXPECT_EQ(outside.body, "[]");
+}
 
 TEST(AdapterApiTest, RejectsTelemetryWithoutDeviceId)
 {

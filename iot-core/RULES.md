@@ -117,10 +117,12 @@ IOT_SMTP_PASSWORD=
 Из корня `iot2`:
 
 ```bash
-docker compose up --build -d
-python3 tests/integration.py
-# Дополнительно проверить реальную SMTP-доставку в локальный Mailpit:
-CHECK_EMAIL=1 python3 tests/integration.py
+cmake -S tests/api -B build/api-tests
+cmake --build build/api-tests -j2
+# Запускайте отдельный тестовый стек с отключёнными реальными рассылками.
+docker compose -f docker-compose.yml -f tests/compose.local.yml up --build -d
+# Экспортируйте TRAFFIC_KEY_HEX из окружения этого тестового стека.
+./build/api-tests/api_tests
 ```
 
 Чтобы при тестах не отправлять сообщения реальному боту/SMTP, временно запустите
@@ -129,10 +131,13 @@ CHECK_EMAIL=1 python3 tests/integration.py
 ```bash
 docker compose -f docker-compose.yml -f tests/compose.local.yml up -d --no-build
 docker compose restart core-tls
-CHECK_EMAIL=1 python3 tests/integration.py
+./build/api-tests/api_tests
 docker compose up -d --no-build
 docker compose restart core-tls
 ```
 
 Тест проверяет CRUD, шифрованную телеметрию, пороговые переходы, `changed`, `delta`,
-отключение уведомлений и некорректные правила. Созданные им записи удаляются.
+отключение уведомлений и некорректные правила. Фактическую доставку Email/Telegram
+он не проверяет. В успешных сценариях записи удаляются; при раннем ASSERT
+они могут остаться. Очередь доставки пока находится в памяти, три retry не
+обеспечивают сохранность при перезапуске и не различают постоянные/временные ошибки.

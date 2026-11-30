@@ -42,6 +42,9 @@ HttpResponsePtr forwardTelemetry(long long deviceId, const Json::Value &data)
     body["device_id"] = Json::Int64(deviceId);
     body["data"] = data;
     Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    // Do not expand UTF-8 text into \uXXXX sequences before Base64 encoding.
+    writer["emitUTF8"] = true;
     const Encoder encoder(trafficKey());
     Json::Value encrypted;
     encrypted["payload"] = encoder.encrypt(Json::writeString(writer, body));
@@ -88,13 +91,20 @@ HttpResponsePtr forwardTelemetry(long long deviceId, const Json::Value &data)
 int main()
 {
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    Encoder(trafficKey());  // завершить запуск сразу, если ключ отсутствует или неправильный
+    [[maybe_unused]] const Encoder keyValidator{trafficKey()};
 
     // Устройства отправляют: {"device_id": 1, "data": {"temperature": 22.5}}.
     app().registerHandler(
         "/telemetry",
         [](const HttpRequestPtr &request,
            std::function<void(const HttpResponsePtr &)> &&callback) {
+            if (request->getBody().size() > 1024 * 1024)
+            {
+                auto response = HttpResponse::newHttpResponse();
+                response->setStatusCode(k413RequestEntityTooLarge);
+                callback(response);
+                return;
+            }
             const auto body = request->getJsonObject();
             if (!body || !body->isMember("device_id") || !body->isMember("data") ||
                 !(*body)["device_id"].isInt64() || !(*body)["data"].isObject())
@@ -110,7 +120,8 @@ int main()
         },
         {Post});
 
-    app().loadConfigFile("config.json");
+    const char *config = std::getenv("ADAPTER_CONFIG_FILE");
+    app().loadConfigFile(config ? config : "config.json");
     app().run();
     curl_global_cleanup();
 }

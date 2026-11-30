@@ -1,0 +1,28 @@
+stages:
+  - test
+
+api-tests:
+  stage: test
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libcurl4-openssl-dev libgtest-dev libssl-dev
+  script:
+    - cmake -S tests/api -B build/api-tests -DCMAKE_BUILD_TYPE=Release
+    - cmake --build build/api-tests -j2
+    - ctest --test-dir build/api-tests -L unit --output-on-failure
+
+build-services:
+  stage: test
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - docker build -f iot-core/Dockerfile -t iot-core:ci .
+    - docker build -f http-adapter/Dockerfile -t http-adapter:ci .

@@ -3,6 +3,7 @@
 #include "notifications/TelegramNotifier.h"
 #include "notifications/EmailNotifier.h"
 #include "services/NotificationService.h"
+#include "crypto/decoder.h"
 #include <cstdlib>
 
 #include "routes/user_routes.h"
@@ -16,6 +17,7 @@ int main()
         const auto value = std::getenv(key);
         return value ? value : fallback;
     };
+    [[maybe_unused]] const Decoder keyValidator{env("TRAFFIC_KEY_HEX")};
     std::vector<std::unique_ptr<INotifier>> notifiers;
     if (auto token = env("IOT_TELEGRAM_BOT_TOKEN"); !token.empty())
         notifiers.push_back(std::make_unique<TelegramNotifier>(token));
@@ -24,7 +26,7 @@ int main()
             url, env("IOT_SMTP_USER"), env("IOT_SMTP_PASSWORD"), env("IOT_SMTP_FROM", "iot@example.com")}));
     // Один сервис с обоими каналами — без дублирования бота из исходного main.cc.
     auto notifications = std::make_shared<NotificationService>(std::move(notifiers));
-    drogon::app().loadConfigFile("config.json");
+    drogon::app().loadConfigFile(env("IOT_CONFIG_FILE", "config.json"));
     registerUserRoutes();
     registerDeviceRoutes(notifications);
     registerRuleRoutes();

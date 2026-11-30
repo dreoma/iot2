@@ -9,7 +9,7 @@
   выберите версию для Apple Silicon или Intel. После установки запустите приложение.
 - Git — для получения проекта. На macOS можно установить вместе с Command Line Tools:
   `xcode-select --install` (если инструменты уже установлены, повторять не нужно).
-- Python 3 — только для интеграционных тестов. Проверьте `python3 --version`.
+- Python 3 — только для примера USB-адаптера Arduino. Проверьте `python3 --version`.
   Если его нет, установите с [python.org](https://www.python.org/downloads/macos/)
   или командой `brew install python`, если уже используете Homebrew.
 - Postman — необязательно, для ручного тестирования API.
@@ -110,9 +110,11 @@ docker compose ps -a
 библиотеки и собирается TgBot. Последующие сборки используют кэш.
 
 Работать должны `db`, `rules-db`, `iot-core`, `core-tls`, `http-adapter`, `mailpit`.
-У баз и Mailpit ожидается `healthy`. Сервис `db-migrate` должен завершиться с
+У баз, ядра и адаптера ожидается `healthy`; для Mailpit healthcheck пока не задан.
+Сервис `db-migrate` должен завершиться с
 `Exited (0)` — это нормально: он один раз применяет повторяемые миграции перед
-запуском ядра. Данные существующих баз при этом не удаляются.
+запуском ядра. Миграция TimescaleDB ещё не проверена: перед применением
+к существующей базе сделайте и проверьте резервную копию.
 
 | Сервис | Адрес на Mac |
 | --- | --- |
@@ -187,12 +189,14 @@ docker compose restart core-tls
 ```bash
 docker compose -f docker-compose.yml -f tests/compose.local.yml up -d --no-build
 docker compose restart core-tls
-CHECK_EMAIL=1 python3 tests/integration.py
+./build/api-tests/api_tests
 ```
 
 Тест создаёт своих пользователей, устройства и правила, проверяет телеметрию,
-связь с владельцем, снимки событий и доставку писем, затем удаляет свои записи
-из баз. Тестовые письма остаются в локальном Mailpit.
+связь с владельцем и создание истории срабатываний. Получение писем Mailpit
+отдельно не проверяется. Тесты удаляют свои записи в успешных сценариях, но
+ранний ASSERT может оставить данные: используйте отдельное тестовое окружение.
+Сборка и переменные тестов описаны в [README.md](README.md#тестирование).
 
 После проверки верните обычные настройки из `.env`, даже если тест завершился ошибкой:
 
@@ -265,8 +269,8 @@ cmake --build http-adapter/build -j2
 - Nginx, адреса БД и DNS нужно настроить под нативные процессы отдельно:
   готовый Compose использует Docker-имена `db`, `rules-db`, `iot-core`.
 
-Этот режим здесь не проверялся; воспроизводимый и проверенный вариант запуска —
-Docker Desktop по шагам выше. Справка по пакетам:
+Нативная C++-сборка и API проверялись на Linux/WSL. Docker Desktop и чистый
+TimescaleDB-запуск в текущем окружении не проверены. Справка по пакетам:
 [Drogon](https://formulae.brew.sh/formula/drogon),
 [libpq](https://formulae.brew.sh/formula/libpq),
 [libcurl](https://formulae.brew.sh/formula/curl),

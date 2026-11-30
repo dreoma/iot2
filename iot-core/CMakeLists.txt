@@ -8,8 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Drogon CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
-find_package(Boost REQUIRED COMPONENTS system)
-find_library(TGBOT_LIB TgBot REQUIRED)
+find_package(TgBot CONFIG REQUIRED)
 
 add_executable(iot-core
     src/main.cpp
@@ -28,5 +27,5 @@ add_executable(iot-core
 )
 target_include_directories(iot-core PRIVATE src)
 target_include_directories(iot-core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
-target_link_libraries(iot-core PRIVATE Drogon::Drogon ${TGBOT_LIB}
-    CURL::libcurl OpenSSL::SSL OpenSSL::Crypto Boost::system)
+target_link_libraries(iot-core PRIVATE Drogon::Drogon TgBot::TgBot
+    CURL::libcurl OpenSSL::SSL OpenSSL::Crypto)

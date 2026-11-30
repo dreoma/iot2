@@ -1,4 +1,10 @@
 .git
 .env
+.env.*
 certs
 **/build
+build/
+build-*/
+.deps/
+**/__pycache__/
+**/*.log

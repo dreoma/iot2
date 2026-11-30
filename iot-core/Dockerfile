@@ -17,7 +17,7 @@ RUN cmake -S . -B build && cmake --build build -j2
 
 FROM ubuntu:24.04
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    ca-certificates libcurl4 libboost-system-dev libdrogon-dev libpq5 && rm -rf /var/lib/apt/lists/*
+    ca-certificates curl libcurl4 libboost-system-dev libdrogon-dev libpq5 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/iot-core/build/iot-core ./iot-core
 COPY --from=build /usr/local/lib/ /usr/local/lib/

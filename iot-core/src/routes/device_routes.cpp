@@ -1,4 +1,5 @@
 #include "device_routes.h"
+#include "telemetry_query.h"
 
 #include "models/device.h"
 #include "repositories/device_repository.h"
@@ -50,6 +51,30 @@ std::string trafficKey()
     if (!value)
         throw std::runtime_error("TRAFFIC_KEY_HEX is not set");
     return value;
+}
+
+bool pagination(const HttpRequestPtr &request, int &limit, int &offset)
+{
+    return parsePageNumber(request->getParameter("limit"), 100, 1, 500, limit) &&
+           parsePageNumber(request->getParameter("offset"), 0, 0, 100000, offset) &&
+           validTelemetryRange(request->getParameter("from"), request->getParameter("to"));
+}
+
+Json::Value telemetryJson(const Result &rows)
+{
+    Json::Value values(Json::arrayValue);
+    for (const auto &row : rows)
+    {
+        Json::Value value;
+        value["id"] = Json::Int64(row["id"].as<long long>());
+        value["device_id"] = Json::Int64(row["device_id"].as<long long>());
+        if (!row["user_id"].isNull())
+            value["user_id"] = Json::Int64(row["user_id"].as<long long>());
+        value["data"] = jsonFromDatabase(row["data"].as<std::string>());
+        value["received_at"] = row["received_at"].as<std::string>();
+        values.append(value);
+    }
+    return values;
 }
 }  // namespace
 
@@ -176,11 +201,105 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications)
         },
         {Delete});
 
+    app().registerHandler(
+        "/devices/{1}/telemetry",
+        [telemetryRepository, repository](const HttpRequestPtr &request,
+                                          std::function<void(const HttpResponsePtr &)> &&callback,
+                                          long long deviceId)
+        {
+            int limit = 0;
+            int offset = 0;
+            if (!pagination(request, limit, offset))
+            {
+                sendError(callback, k400BadRequest,
+                          "invalid limit/offset or UTC time range (from must precede to)");
+                return;
+            }
+            repository->findById(
+                deviceId,
+                [telemetryRepository, request, limit, offset, callback,
+                 deviceId](const Result &devices)
+                {
+                    if (devices.empty())
+                    {
+                        sendError(callback, k404NotFound, "device not found");
+                        return;
+                    }
+                    telemetryRepository->list(
+                        deviceId, request->getParameter("from"), request->getParameter("to"), limit,
+                        offset, [callback](const Result &rows)
+                        { callback(HttpResponse::newHttpJsonResponse(telemetryJson(rows))); },
+                        [callback](const DrogonDbException &)
+                        { sendError(callback, k500InternalServerError, "database error"); });
+                },
+                [callback](const DrogonDbException &)
+                { sendError(callback, k500InternalServerError, "database error"); });
+        },
+        {Get});
+
+    app().registerHandler(
+        "/devices/{1}/telemetry/temperature",
+        [telemetryRepository, repository](const HttpRequestPtr &request,
+                                          std::function<void(const HttpResponsePtr &)> &&callback,
+                                          long long deviceId)
+        {
+            int limit = 0;
+            int offset = 0;
+            if (!pagination(request, limit, offset) || offset != 0)
+            {
+                sendError(callback, k400BadRequest,
+                          "invalid limit/UTC time range; offset is not supported for aggregates");
+                return;
+            }
+            repository->findById(
+                deviceId,
+                [telemetryRepository, request, limit, callback, deviceId](const Result &devices)
+                {
+                    if (devices.empty())
+                    {
+                        sendError(callback, k404NotFound, "device not found");
+                        return;
+                    }
+                    telemetryRepository->aggregateTemperature(
+                        deviceId, request->getParameter("from"), request->getParameter("to"), limit,
+                        [callback](const Result &rows)
+                        {
+                            Json::Value values(Json::arrayValue);
+                            for (const auto &row : rows)
+                            {
+                                Json::Value value;
+                                value["device_id"] = Json::Int64(row["device_id"].as<long long>());
+                                value["bucket"] = row["bucket"].as<std::string>();
+                                value["temperature_avg"] = row["temperature_avg"].as<double>();
+                                value["temperature_min"] = row["temperature_min"].as<double>();
+                                value["temperature_max"] = row["temperature_max"].as<double>();
+                                value["sample_count"] =
+                                    Json::Int64(row["sample_count"].as<long long>());
+                                values.append(value);
+                            }
+                            callback(HttpResponse::newHttpJsonResponse(values));
+                        },
+                        [callback](const DrogonDbException &)
+                        { sendError(callback, k500InternalServerError, "database error"); });
+                },
+                [callback](const DrogonDbException &)
+                { sendError(callback, k500InternalServerError, "database error"); });
+        },
+        {Get});
+
     // Этот маршрут используется http-adapter для сохранения данных устройств.
     app().registerHandler(
         "/telemetry/encrypted",
-        [telemetryRepository, notifications](const HttpRequestPtr &request,
-                              std::function<void(const HttpResponsePtr &)> &&callback) {
+        [telemetryRepository, notifications](
+            const HttpRequestPtr &request, std::function<void(const HttpResponsePtr &)> &&callback)
+        {
+            if (request->getBody().size() > 2 * 1024 * 1024)
+            {
+                auto response = HttpResponse::newHttpResponse();
+                response->setStatusCode(k413RequestEntityTooLarge);
+                callback(response);
+                return;
+            }
             const auto body = request->getJsonObject();
             if (!body || !body->isMember("payload") || !(*body)["payload"].isString())
             {
@@ -246,5 +365,4 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications)
             }
         },
         {Post});
-
 }
