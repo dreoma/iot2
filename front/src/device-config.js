@@ -44,3 +44,22 @@ export function knownFields(device) {
   }
   return [...fields.values()]
 }
+
+export function appearanceFor(device) {
+  const fields = knownFields(device).map((field) => field.name.toLowerCase())
+  const name = (device?.name || '').toLocaleLowerCase('ru')
+  const kinds = [
+    { icon: 'camera', label: 'Камера', fields: /^(image|frame|snapshot|video)$/, name: /камер|camera|webcam/ },
+    { icon: 'door', label: 'Датчик открытия', fields: /^(door|contact|opened|door_open)$/, name: /двер|открыти|door|contact/ },
+    { icon: 'motion', label: 'Датчик движения', fields: /^(motion|presence|pir|occupancy)$/, name: /движени|присутств|motion|presence/ },
+    { icon: 'thermometer', label: 'Датчик температуры', fields: /^(temperature|temp|temp_c|temp_f)$/, name: /температур|термометр|temperature|thermo/ },
+    { icon: 'droplet', label: 'Датчик влажности', fields: /^(humidity|moisture|soil_moisture|water_level)$/, name: /влажност|воды|протеч|humidity|moisture|water/ },
+    { icon: 'bulb', label: 'Датчик освещения', fields: /^(light|lux|illuminance|brightness)$/, name: /свет|освещ|ламп|light|lamp/ },
+    { icon: 'battery', label: 'Батарея', fields: /^(battery|battery_level|charge|soc)$/, name: /батаре|аккумулятор|battery/ },
+    { icon: 'bolt', label: 'Датчик питания', fields: /^(voltage|current|power|watts|energy)$/, name: /напряжени|питани|энерги|voltage|power|energy/ },
+    { icon: 'gauge', label: 'Датчик давления', fields: /^(pressure|barometer)$/, name: /давлени|барометр|pressure/ },
+  ]
+  return kinds.find((kind) => fields.some((field) => kind.fields.test(field))) ||
+    kinds.find((kind) => kind.name.test(name)) ||
+    { icon: 'chip', label: 'IoT-устройство' }
+}

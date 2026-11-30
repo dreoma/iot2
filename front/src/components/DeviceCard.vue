@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import DeviceGlyph from './DeviceGlyph.vue'
 import { protocolFor } from '../device-config.js'
 import { chartFor, displayDate, displayValue, fieldLabel, metricEntries } from '../telemetry.js'
 
@@ -21,8 +22,13 @@ const chart = computed(() => {
       <span class="device-terminal-id">[ DEV_{{ String(device.id).padStart(3, '0') }} ]</span>
       <span class="status-pill" :class="{ 'has-data': last }"><span></span>{{ last ? 'Есть данные' : 'Ожидает данные' }}</span>
     </div>
-    <h3><button class="device-link" type="button" @click="$emit('open', device.id)">{{ device.name }}</button></h3>
-    <span class="device-id">{{ protocolFor(device).label }} <span class="device-id-separator">/</span> {{ device.telemetry_fields?.length ? `${device.telemetry_fields.length} полей` : 'Свободная схема' }}</span>
+    <div class="device-identity">
+      <DeviceGlyph :device="device" />
+      <div class="device-identity-text">
+        <h3><button class="device-link" type="button" @click="$emit('open', device.id)">{{ device.name }}</button></h3>
+        <span class="device-id">{{ protocolFor(device).label }} <span class="device-id-separator">/</span> {{ device.telemetry_fields?.length ? `${device.telemetry_fields.length} полей` : 'Свободная схема' }}</span>
+      </div>
+    </div>
     <dl v-if="entries.length" class="mini-metrics">
       <div v-for="[key, value] in entries" :key="key"><dt>{{ fieldLabel(key) }}</dt><dd>{{ displayValue(value) }}</dd></div>
     </dl>

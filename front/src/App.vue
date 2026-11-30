@@ -5,6 +5,7 @@ import { displayDate, displayValue, fieldLabel, metricEntries, timestamp } from 
 import { connectionFor, fieldTypes, knownFields, protocolFor } from './device-config.js'
 import AuthPanel from './components/AuthPanel.vue'
 import DeviceCard from './components/DeviceCard.vue'
+import DeviceGlyph from './components/DeviceGlyph.vue'
 import DeviceEditor from './components/DeviceEditor.vue'
 import RuleEditor from './components/RuleEditor.vue'
 import RuleList from './components/RuleList.vue'
@@ -188,7 +189,7 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
       <template v-if="selectedId !== null">
         <button type="button" class="text-button back-button" @click="selectedId = null">[ .. ] Все устройства</button>
         <template v-if="activeDevice">
-          <div class="page-heading"><div><p class="eyebrow">DEVICE_{{ String(activeDevice.id).padStart(3, '0') }} / {{ protocolFor(activeDevice).label }}</p><h1>{{ activeDevice.name }}<span class="heading-cursor">_</span></h1><p>Ваши данные, подключение и правила устройства.</p></div><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)"><Icon name="settings" :size="17" />Настроить</button></div>
+          <div class="page-heading"><div><p class="eyebrow">DEVICE_{{ String(activeDevice.id).padStart(3, '0') }} / {{ protocolFor(activeDevice).label }}</p><div class="device-detail-identity"><DeviceGlyph :device="activeDevice" /><h1>{{ activeDevice.name }}<span class="heading-cursor">_</span></h1></div><p>Ваши данные, подключение и правила устройства.</p></div><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)"><Icon name="settings" :size="17" />Настроить</button></div>
           <div class="tabs detail-tabs" aria-label="Разделы устройства"><button type="button" :aria-pressed="detailTab === 'monitor'" @click="detailTab = 'monitor'">Мониторинг</button><button type="button" :aria-pressed="detailTab === 'connection'" @click="detailTab = 'connection'">Подключение и поля</button><button type="button" :aria-pressed="detailTab === 'rules'" @click="detailTab = 'rules'">Правила <span class="tab-count">{{ deviceRules.length }}</span></button></div>
           <template v-if="detailTab === 'monitor'">
             <div class="section-heading"><h2>Последнее измерение</h2><span class="subtle">{{ displayDate(activeReading?.received_at) }}</span></div>

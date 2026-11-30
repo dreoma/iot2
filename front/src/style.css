@@ -125,6 +125,15 @@ code { overflow-wrap: anywhere; }
 .status-pill > span { display: none; }
 .status-pill.has-data { color: #c0a0e8; background: #23182f; border-color: #443058; }
 .device-card h3 { margin-top: 19px; }
+.device-identity { display: flex; align-items: center; gap: 12px; margin-top: 19px; }
+.device-identity-text { min-width: 0; }
+.device-identity h3 { margin-top: 0; }
+.device-glyph { position: relative; display: inline-grid; place-items: center; width: 46px; height: 46px; flex: none; color: var(--accent); background: #21152f; border: 1px solid #503568; border-radius: 3px; }
+.device-glyph::before, .device-glyph::after { content: ''; position: absolute; width: 6px; height: 6px; border-color: #c09ae8; border-style: solid; }
+.device-glyph::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; }
+.device-glyph::after { bottom: -1px; right: -1px; border-width: 0 1px 1px 0; }
+.device-detail-identity { display: flex; align-items: center; gap: 15px; }
+.device-detail-identity .device-glyph { width: 52px; height: 52px; }
 .device-link { padding: 0; color: var(--ink); border: 0; background: transparent; font-size: 1.0625rem; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
 .device-link::after { content: ''; position: absolute; inset: 0; }
 .device-id { color: #a899b4; font-size: .6875rem; display: block; margin-top: 5px; }

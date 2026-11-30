@@ -2,6 +2,15 @@
 defineProps({ name: { type: String, required: true }, size: { type: Number, default: 22 } })
 
 const paths = {
+  thermometer: 'M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0ZM12 8v10m5-11h3m-3 4h2',
+  droplet: 'M12 3S5 10.3 5 15a7 7 0 0 0 14 0c0-4.7-7-12-7-12ZM9 15a3 3 0 0 0 3 3',
+  bolt: 'M13 2 4 14h7l-1 8 10-13h-7l1-7Z',
+  battery: 'M3 7h16v10H3zM21 10v4M7 10v4m4-4v4m4-4v4',
+  bulb: 'M9 18h6m-5 3h4M8 14a6 6 0 1 1 8 0l-1 2H9l-1-2ZM12 1v1M3 4l1 1m16 0 1-1M1 10h2m18 0h2',
+  gauge: 'M4.2 18a9 9 0 1 1 15.6 0H4.2ZM12 7V5M6 9l-1-1m13 1 1-1M12 15l4-5M10 15a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z',
+  motion: 'M12 12h.01M12 8a4 4 0 1 0 4 4M12 4a8 8 0 1 0 8 8M12 1v11l8-8',
+  door: 'M4 21h16M6 21V3h12v18M9 21V5l6-2v18M12 12h.01',
+  camera: 'M3 7h5l2-3h4l2 3h5v13H3zM12 10a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM10 3h4l1 3 3 1 3 3v4l-3 1-1 3-3 3h-4l-1-3-3-1-3-3v-4l3-1 1-3Z',
   rules: 'M5 4v16M5 8h8M5 16h8M13 5h7v6h-7zM13 13h7v6h-7z',
   edit: 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14v6Z',
