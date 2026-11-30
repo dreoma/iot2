@@ -30,6 +30,25 @@ sh scripts/generate-certs.sh --renew-server
 docker compose up -d --build --force-recreate core-tls
 ```
 
+## Доступ из одной сети Wi-Fi
+
+Docker публикует HTTPS-порт `8443` на всех интерфейсах Mac. Чтобы открыть сайт
+по локальному IP, добавьте адрес Wi-Fi в серверный сертификат, сохранив текущий CA:
+
+```sh
+# Из корня проекта; en0 — Wi-Fi на этом Mac.
+LAN_IP="$(ipconfig getifaddr en0)" sh scripts/generate-certs.sh --renew-server
+docker compose up -d --no-deps --no-build --force-recreate core-tls
+ipconfig getifaddr en0
+```
+
+На другом устройстве в той же сети откройте `https://<IP-Mac>:8443/app/`.
+Для HTTPS установите `certs/ca.crt` как доверенный локальный CA на этом устройстве.
+Передавайте только публичный `ca.crt`; приватные ключи остаются на Mac.
+Если локальный IP изменился, повторите обновление сертификата с новым адресом.
+Брандмауэр должен разрешать входящие соединения на `8443`, а сеть Wi-Fi —
+соединения между клиентами (без изоляции гостевой сети).
+
 ## Разработка
 
 Оставьте Docker Compose запущенным. Из корня проекта выполните:
