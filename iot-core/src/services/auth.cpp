@@ -1,4 +1,5 @@
 #include "auth.h"
+#include "api.h"
 
 #include <sodium.h>
 #include <trantor/utils/ConcurrentTaskQueue.h>
@@ -146,13 +147,7 @@ void passwordTask(const Callback &done, std::function<void()> task)
 
 void error(const Callback &done, HttpStatusCode status, const std::string &message)
 {
-    Json::Value body;
-    body["error"] = message;
-    auto response = HttpResponse::newHttpJsonResponse(body);
-    response->setStatusCode(status);
-    if (status == k401Unauthorized)
-        response->addHeader("WWW-Authenticate", "Bearer");
-    done(response);
+    api::error(done, status, message);
 }
 }
 

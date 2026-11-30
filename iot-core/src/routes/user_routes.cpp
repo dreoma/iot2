@@ -3,6 +3,7 @@
 #include "models/user.h"
 #include "repositories/user_repository.h"
 #include "services/auth.h"
+#include "services/api.h"
 
 #include <algorithm>
 
@@ -232,47 +233,52 @@ void changePassword(const std::shared_ptr<UserRepository> &repository,
 }
 }  // namespace
 
-void registerUserRoutes(std::function<std::string()> telegramUsername)
+void registerUserRoutes(std::function<std::string()> telegramUsername, const std::string &prefix)
 {
     auto repository = std::make_shared<UserRepository>(nullptr);
     app().registerBeginningAdvice([repository] { repository->setDb(app().getDbClient("postgres")); });
 
-    app().registerHandler("/auth/register/start",
+    app().registerHandler(prefix + "/auth/register/start",
         [repository, telegramUsername = std::move(telegramUsername)](const HttpRequestPtr &request, Callback &&done) {
             startRegistration(repository, request, done, telegramUsername());
         }, {Post});
-    app().registerHandler("/auth/register/status", [repository](const HttpRequestPtr &request, Callback &&done) {
+    app().registerHandler(prefix + "/auth/register/status", [repository](const HttpRequestPtr &request, Callback &&done) {
         registrationStatus(repository, request, done);
     }, {Get});
-    app().registerHandler("/users", [repository](const HttpRequestPtr &request, Callback &&done) {
+    app().registerHandler(prefix + "/users", [repository](const HttpRequestPtr &request, Callback &&done) {
         finishRegistration(repository, request, done);
     }, {Post});
 
-    app().registerHandler("/auth/login", [repository](const HttpRequestPtr &request, Callback &&done) {
+    app().registerHandler(prefix + "/auth/login", [repository](const HttpRequestPtr &request, Callback &&done) {
         login(repository, request, done);
     }, {Post});
 
-    app().registerHandler("/auth/logout", [repository](const HttpRequestPtr &request, Callback &&done) {
+    app().registerHandler(prefix + "/auth/logout", [repository](const HttpRequestPtr &request, Callback &&done) {
         repository->clearSession(auth::tokenDigest(request), [done](const Result &) { noContent(done); },
                                  databaseError(done));
     }, {Post, "UserAuthFilter"});
 
-    app().registerHandler("/auth/password", [repository](const HttpRequestPtr &request, Callback &&done) {
+    app().registerHandler(prefix + "/auth/password", [repository](const HttpRequestPtr &request, Callback &&done) {
         changePassword(repository, request, done);
     }, {Put, "UserAuthFilter"});
 
-    app().registerHandler("/users", [repository](const HttpRequestPtr &request, Callback &&done) {
-        repository->findById(auth::userId(request), [done](const Result &rows) { sendProfile(rows, done, true); },
-                             databaseError(done));
+    app().registerHandler(prefix + "/users", [repository](const HttpRequestPtr &request, Callback &&done) {
+        const auto page = api::pagination(request, done);
+        if (!page) return;
+        repository->findById(auth::userId(request), [done, page = *page](const Result &rows) {
+            Json::Value profiles(Json::arrayValue);
+            if (!rows.empty() && page.offset == 0) profiles.append(userToJson(rows[0]));
+            done(api::listResponse(std::move(profiles), page));
+        }, databaseError(done));
     }, {Get, "UserAuthFilter"});
 
-    app().registerHandler("/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
+    app().registerHandler(prefix + "/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
         if (id != auth::userId(request))
             return error(done, k404NotFound, "user not found");
         repository->findById(id, [done](const Result &rows) { sendProfile(rows, done); }, databaseError(done));
     }, {Get, "UserAuthFilter"});
 
-    app().registerHandler("/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
+    app().registerHandler(prefix + "/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
         if (id != auth::userId(request))
             return error(done, k404NotFound, "user not found");
         const auto body = request->getJsonObject();
@@ -282,7 +288,7 @@ void registerUserRoutes(std::function<std::string()> telegramUsername)
                            [done](const Result &rows) { sendProfile(rows, done); }, profileWriteError(done));
     }, {Put, "UserAuthFilter"});
 
-    app().registerHandler("/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
+    app().registerHandler(prefix + "/users/{1}", [repository](const HttpRequestPtr &request, Callback &&done, long long id) {
         if (id != auth::userId(request))
             return error(done, k404NotFound, "user not found");
         repository->remove(id, [done](const Result &rows) {

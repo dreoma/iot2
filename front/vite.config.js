@@ -9,7 +9,7 @@ export default defineConfig(({ command }) => ({
   ...(command === 'serve' && {
     server: {
       proxy: {
-        '^/(auth|users|devices)(/|$)': {
+        '^/(api/v1|auth|users|devices|rules)(/|$)': {
           target: 'https://127.0.0.1:8443',
           agent: new Agent({
             ca: readFileSync(new URL('../certs/ca.crt', import.meta.url)),

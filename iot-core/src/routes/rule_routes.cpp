@@ -1,6 +1,7 @@
 #include "rule_routes.h"
 #include "repositories/rule_repository.h"
 #include "services/auth.h"
+#include "services/api.h"
 
 #include <cmath>
 #include <set>
@@ -14,11 +15,7 @@ using Callback = std::function<void(const HttpResponsePtr &)>;
 
 void error(const Callback &done, HttpStatusCode status, const std::string &message)
 {
-    Json::Value body;
-    body["error"] = message;
-    auto response = HttpResponse::newHttpJsonResponse(body);
-    response->setStatusCode(status);
-    done(response);
+    api::error(done, status, message);
 }
 
 bool valid(const Json::Value &v)
@@ -72,33 +69,35 @@ void save(long long id, const HttpRequestPtr &request, Callback done)
     });
 }
 
-void sendList(const Result &rows, const Callback &done)
+void sendList(const Result &rows, const Callback &done, const api::Page &page)
 {
     Json::Value values(Json::arrayValue);
     for (const auto &row : rows) values.append(ruleJson(row));
-    done(HttpResponse::newHttpJsonResponse(values));
+    done(api::listResponse(std::move(values), page));
 }
 }  // namespace
 
-void registerRuleRoutes()
+void registerRuleRoutes(const std::string &prefix)
 {
-    app().registerHandler("/rules",
+    app().registerHandler(prefix + "/rules",
         [](const HttpRequestPtr &request, Callback &&done) { save(0, request, done); }, {Post, "UserAuthFilter"});
-    app().registerHandler("/rules/{1}",
+    app().registerHandler(prefix + "/rules/{1}",
         [](const HttpRequestPtr &request, Callback &&done, long long id) {
             if (id <= 0) { error(done, k400BadRequest, "positive rule id required"); return; }
             save(id, request, done);
         }, {Put, "UserAuthFilter"});
-    app().registerHandler("/devices/{1}/rules",
+    app().registerHandler(prefix + "/devices/{1}/rules",
         [](const HttpRequestPtr &request, Callback &&done, long long id) {
+            const auto page = api::pagination(request, done);
+            if (!page) return;
             const auto userId = auth::userId(request);
-            withOwnedDevice(id, userId, done, [id, userId, done] {
+            withOwnedDevice(id, userId, done, [id, userId, done, page = *page] {
                 RuleRepository().list(id, userId,
-                    [done](const Result &rows) { sendList(rows, done); },
-                    [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
+                    [done, page](const Result &rows) { sendList(rows, done, page); },
+                    [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); }, page.limit, page.offset);
             });
         }, {Get, "UserAuthFilter"});
-    app().registerHandler("/rules/{1}",
+    app().registerHandler(prefix + "/rules/{1}",
         [](const HttpRequestPtr &request, Callback &&done, long long id) {
             RuleRepository().remove(id, auth::userId(request),
                 [done](const Result &rows) {
@@ -107,12 +106,14 @@ void registerRuleRoutes()
                 },
                 [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
         }, {Delete, "UserAuthFilter"});
-    app().registerHandler("/users/{1}/notifications",
+    app().registerHandler(prefix + "/users/{1}/notifications",
         [](const HttpRequestPtr &request, Callback &&done, long long id) {
             if (id != auth::userId(request))
                 return error(done, k404NotFound, "user not found");
+            const auto page = api::pagination(request, done, 100);
+            if (!page) return;
             RuleRepository().notifications(id,
-                [done](const Result &rows) { sendList(rows, done); },
-                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); });
+                [done, page = *page](const Result &rows) { sendList(rows, done, page); },
+                [done](const DrogonDbException &) { error(done, k503ServiceUnavailable, "rules database unavailable"); }, page->limit, page->offset);
         }, {Get, "UserAuthFilter"});
 }

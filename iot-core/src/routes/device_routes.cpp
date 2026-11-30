@@ -4,6 +4,7 @@
 #include "repositories/device_repository.h"
 #include "repositories/telemetry_repository.h"
 #include "services/auth.h"
+#include "services/api.h"
 #include "services/rule_engine.h"
 
 #include "crypto/decoder.h"
@@ -19,11 +20,7 @@ using namespace drogon::orm;
 namespace {
 void sendError(const std::function<void(const HttpResponsePtr &)> &callback,
                HttpStatusCode status, const std::string &message) {
-  Json::Value body;
-  body["error"] = message;
-  auto response = HttpResponse::newHttpJsonResponse(body);
-  response->setStatusCode(status);
-  callback(response);
+    api::error(callback, status, message);
 }
 
 bool isValidDeviceBody(const Json::Value *body) {
@@ -49,7 +46,7 @@ std::string trafficKey() {
 }
 } // namespace
 
-void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
+void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, const std::string &prefix) {
   auto repository = std::make_shared<DeviceRepository>(nullptr);
   auto telemetryRepository = std::make_shared<TelemetryRepository>(nullptr);
   app().registerBeginningAdvice([repository, telemetryRepository] {
@@ -58,7 +55,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
   });
 
   app().registerHandler(
-      "/devices",
+      prefix + "/devices",
       [repository](const HttpRequestPtr &request,
                    std::function<void(const HttpResponsePtr &)> &&callback) {
         const auto body = request->getJsonObject();
@@ -85,25 +82,27 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
       {Post, "UserAuthFilter"});
 
   app().registerHandler(
-      "/devices",
+      prefix + "/devices",
       [repository](const HttpRequestPtr &request,
                    std::function<void(const HttpResponsePtr &)> &&callback) {
+        const auto page = api::pagination(request, callback);
+        if (!page) return;
         repository->findAll(
             auth::userId(request),
-            [callback](const Result &result) {
+            [callback, page = *page](const Result &result) {
               Json::Value devices(Json::arrayValue);
               for (const auto &row : result)
                 devices.append(deviceToJson(row));
-              callback(HttpResponse::newHttpJsonResponse(devices));
+              callback(api::listResponse(std::move(devices), page));
             },
             [callback](const DrogonDbException &) {
               sendError(callback, k500InternalServerError, "database error");
-            });
+            }, page->limit, page->offset);
       },
       {Get, "UserAuthFilter"});
 
   app().registerHandler(
-      "/devices/{1}",
+      prefix + "/devices/{1}",
       [repository](const HttpRequestPtr &request,
                    std::function<void(const HttpResponsePtr &)> &&callback,
                    long long deviceId) {
@@ -124,7 +123,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
       {Get, "UserAuthFilter"});
 
   app().registerHandler(
-      "/devices/{1}",
+      prefix + "/devices/{1}",
       [repository](const HttpRequestPtr &request,
                    std::function<void(const HttpResponsePtr &)> &&callback,
                    long long deviceId) {
@@ -155,7 +154,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
       {Put, "UserAuthFilter"});
 
   app().registerHandler(
-      "/devices/{1}",
+      prefix + "/devices/{1}",
       [repository](const HttpRequestPtr &request,
                    std::function<void(const HttpResponsePtr &)> &&callback,
                    long long deviceId) {
@@ -178,7 +177,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications) {
 
   // Этот маршрут используется http-adapter для сохранения данных устройств.
   app().registerHandler(
-      "/telemetry/encrypted",
+      (prefix.empty() ? "/telemetry/encrypted" : prefix + "/telemetry"),
       [telemetryRepository,
        notifications](const HttpRequestPtr &request,
                       std::function<void(const HttpResponsePtr &)> &&callback) {

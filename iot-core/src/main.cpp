@@ -60,6 +60,9 @@ int main(int argc, char **argv)
     registerUserRoutes([telegram] { return telegram ? telegram->username() : std::string{}; });
     registerDeviceRoutes(notifications);
     registerRuleRoutes();
+    registerUserRoutes([telegram] { return telegram ? telegram->username() : std::string{}; }, "/api/v1");
+    registerDeviceRoutes(notifications, "/api/v1");
+    registerRuleRoutes("/api/v1");
     drogon::app().run();
     if (telegram)
         telegram->stop();

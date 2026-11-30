@@ -43,11 +43,11 @@ void DeviceRepository::create(const std::string &name,
         std::move(onSuccess), std::move(onFailure), name, notificationsEnabled, userId);
 }
 
-void DeviceRepository::findAll(long long userId, Success onSuccess, Failure onFailure)
+void DeviceRepository::findAll(long long userId, Success onSuccess, Failure onFailure, int limit, int offset)
 {
     db_->execSqlAsync(std::string(kDevicesWithTelemetry) +
-                          " WHERE ud.user_id = $1 GROUP BY d.id, ud.user_id ORDER BY d.id",
-                      std::move(onSuccess), std::move(onFailure), userId);
+                          " WHERE ud.user_id = $1 GROUP BY d.id, ud.user_id ORDER BY d.id LIMIT $2 OFFSET $3",
+                      std::move(onSuccess), std::move(onFailure), userId, limit, offset);
 }
 
 void DeviceRepository::findById(long long deviceId, long long userId, Success onSuccess, Failure onFailure)

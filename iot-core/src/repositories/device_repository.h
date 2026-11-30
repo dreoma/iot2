@@ -17,7 +17,7 @@ class DeviceRepository
 
     void create(const std::string &name, bool notificationsEnabled, long long userId,
                 Success onSuccess, Failure onFailure);
-    void findAll(long long userId, Success onSuccess, Failure onFailure);
+    void findAll(long long userId, Success onSuccess, Failure onFailure, int limit = 2147483647, int offset = 0);
     void findById(long long deviceId, long long userId, Success onSuccess, Failure onFailure);
     void update(long long deviceId, const std::string &name, bool notificationsEnabled,
                 long long userId, Success onSuccess, Failure onFailure);
