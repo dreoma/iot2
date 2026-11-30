@@ -32,10 +32,17 @@ case "${1-}" in
            [ -f "$CERT_DIR/server.crt" ] && [ -f "$CERT_DIR/server.key" ]; then
             verify_pair ca
             verify_pair server
-            openssl verify -CAfile "$CERT_DIR/ca.crt" -verify_hostname core-tls "$CERT_DIR/server.crt"
-            openssl verify -CAfile "$CERT_DIR/ca.crt" -verify_hostname localhost "$CERT_DIR/server.crt"
+            if ! openssl verify -x509_strict -purpose sslserver -CAfile "$CERT_DIR/ca.crt" \
+                -verify_hostname core-tls "$CERT_DIR/server.crt"; then
+                echo "Existing certificates fail strict TLS validation; files were not replaced." >&2
+                echo "Generate a fresh set in a separate CERT_DIR and explicitly update client trust." >&2
+                exit 1
+            fi
+            openssl verify -x509_strict -purpose sslserver -CAfile "$CERT_DIR/ca.crt" \
+                -verify_hostname localhost "$CERT_DIR/server.crt"
             if [ -n "$lan_ip" ]; then
-                openssl verify -CAfile "$CERT_DIR/ca.crt" -verify_ip "$lan_ip" "$CERT_DIR/server.crt"
+                openssl verify -x509_strict -purpose sslserver -CAfile "$CERT_DIR/ca.crt" \
+                    -verify_ip "$lan_ip" "$CERT_DIR/server.crt"
             fi
             echo "Existing certificates verified; use --renew-server to add/change LAN_IP"
             exit 0
@@ -48,7 +55,7 @@ case "${1-}" in
         done
         openssl genrsa -out "$CERT_DIR/ca.key" 4096
         openssl req -x509 -new -key "$CERT_DIR/ca.key" -sha256 -days 3650 \
-            -subj "/CN=iot-local-ca" -out "$CERT_DIR/ca.crt"
+            -config "$(dirname "$0")/ca-cert.cnf" -out "$CERT_DIR/ca.crt"
         ;;
     --renew-server)
         if [ ! -f "$CERT_DIR/ca.key" ] || [ ! -f "$CERT_DIR/ca.crt" ]; then
@@ -80,7 +87,8 @@ fi
 IOT_CERT_SUBJECT_ALT_NAME="$san" openssl x509 -req -in "$work_dir/server.csr" -CA "$CERT_DIR/ca.crt" \
     -CAkey "$CERT_DIR/ca.key" -CAserial "$work_dir/ca.srl" -CAcreateserial -out "$work_dir/server.crt" \
     -days 825 -sha256 -extfile "$(dirname "$0")/server-cert.cnf"
-openssl verify -CAfile "$CERT_DIR/ca.crt" -verify_hostname core-tls "$work_dir/server.crt"
+openssl verify -x509_strict -purpose sslserver -CAfile "$CERT_DIR/ca.crt" \
+    -verify_hostname core-tls "$work_dir/server.crt"
 chmod 644 "$work_dir/server.crt"
 mv "$work_dir/server.key" "$CERT_DIR/server.key"
 mv "$work_dir/server.crt" "$CERT_DIR/server.crt"

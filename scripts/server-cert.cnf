@@ -3,3 +3,5 @@ subjectAltName=$ENV::IOT_CERT_SUBJECT_ALT_NAME
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer

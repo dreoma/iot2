@@ -37,6 +37,16 @@ postgres-tests:
     - ctest --test-dir build/outbox-tests --output-on-failure
   # Mailpit delivery test is skipped unless its two localhost URLs are supplied.
 
+nginx-tests:
+  stage: test
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx openssl python3
+  script:
+    - CERT_DIR=build/nginx-certs sh scripts/generate-certs.sh
+    - python3 tests/nginx_dns_test.py --ca build/nginx-certs/ca.crt --cert build/nginx-certs/server.crt --key build/nginx-certs/server.key
+
 build-services:
   stage: test
   image: docker:27-cli

@@ -1917,3 +1917,33 @@ TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
     EXPECT_EQ(coreDelete("/rules/" + std::to_string(Json::parse(rule.body).at("id").get<long long>())).status, 204);
     EXPECT_EQ(coreDelete(path).status, 204);
 }
+
+TEST(RequestLimitsApiTest, RejectsOversizedRequests)
+{
+    const auto adapter = HttpClient::post(ADAPTER_URL + "/telemetry",
+        Json{{"device_id", 0}, {"data", {{"padding", std::string(1024 * 1024, 'x')}}}}.dump());
+    EXPECT_EQ(adapter.status, 413);
+    const auto encrypted = Json{{"payload", std::string(2 * 1024 * 1024, 'A')}}.dump();
+    for (const auto *path : {"/telemetry/encrypted", "/api/v1/telemetry"})
+        EXPECT_EQ(rawCore("POST", path, encrypted).status, 413) << path;
+}
+
+TEST(RequestLimitsApiTest, ForwardsNearLimitMeasurementThroughTls)
+{
+    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto user = registerUser(Json{{"mail", "body-limit-" + std::to_string(stamp) + "@example.com"},
+                                        {"telegram_id", stamp}}.dump());
+    ASSERT_EQ(user.status, 201) << user.body;
+    const auto userId = extractId(user.body);
+    const auto device = corePost("/api/v1/devices", R"({"name":"body-limit-sensor"})");
+    ASSERT_EQ(device.status, 201) << device.body;
+    const auto deviceId = extractId(device.body);
+    const auto body = Json{{"device_id", deviceId},
+        {"data", {{"temperature", 23.5}, {"padding", std::string(1024 * 1024 - 4096, 'x')}}}}.dump();
+    ASSERT_LT(body.size(), 1024u * 1024u);
+    const auto response = HttpClient::post(ADAPTER_URL + "/telemetry", body);
+    EXPECT_EQ(response.status, 201);  // Do not dump the 1 MiB body on failure.
+    EXPECT_EQ(coreDelete("/devices/" + std::to_string(deviceId)).status, 204);
+    EXPECT_EQ(coreDelete("/users/" + std::to_string(userId)).status, 204);
+}
