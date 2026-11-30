@@ -13,7 +13,9 @@ libsodium и pkg-config. Docker установит их автоматическ
 
 Перед запуском примените SQL-миграции из `db/` к соответствующим базам. Для
 основной базы порядок такой: `init.sql` для новой базы, затем `telemetry_context.sql`,
-`user_auth.sql` и `telegram_registration.sql`. Для базы правил: `rules.sql` для новой базы, затем
+`user_auth.sql`, `telegram_registration.sql` и `timescaledb.sql`.
+Основной PostgreSQL должен иметь расширение TimescaleDB и
+`shared_preload_libraries=timescaledb`. Для базы правил: `rules.sql` для новой базы, затем
 `notification_context.sql`. Docker Compose применяет их при запуске.
 
 ```bash
@@ -91,6 +93,25 @@ core https://core-tls:8443/devices -H 'Authorization: Bearer <token>' \
   -H 'Content-Type: application/json' \
   -d '{"name":"esp32","notifications_enabled":true}'
 ```
+
+## Версионированный REST API
+
+Маршруты выше, а также правила и уведомления доступны с префиксом `/api/v1`.
+Например: `POST /api/v1/auth/login`, `GET /api/v1/devices`,
+`GET /api/v1/devices/{id}/rules`, `GET /api/v1/users/{id}/notifications`.
+Шифрованная телеметрия принимается по `POST /api/v1/telemetry`.
+Адаптер использует этот маршрут с полной проверкой TLS-сертификата и имени сервера.
+
+Списки `/api/v1` принимают `page` (от 1) и `limit` (1–100, по умолчанию 10).
+Ответ: `{"data": [...], "meta": {"page": 1, "limit": 10}}`.
+Неверные или слишком большие параметры возвращают `400`.
+Старые пути без параметров пагинации возвращают прежний массив;
+с `page` или `limit` — тот же объект с `data` и `meta`.
+
+Ошибки приложения имеют единый формат:
+`{"error":{"code":"VALIDATION_ERROR","message":"...","status":400}}`.
+Доступ к пользователям, устройствам, правилам и уведомлениям определяется
+Bearer-сессией; переданный клиентом `user_id` не даёт доступ к чужим данным.
 
 ## Пароли для существующих пользователей
 

@@ -44,7 +44,7 @@ void RuleRepository::list(long long deviceId, long long userId, Success done, Fa
 {
     app().getDbClient("rules")->execSqlAsync(
         "SELECT to_jsonb(r) AS body FROM rules r WHERE device_id=$1 AND user_id=$2 ORDER BY id LIMIT $3 OFFSET $4",
-        std::move(done), std::move(fail), deviceId, userId, limit, offset);
+        std::move(done), std::move(fail), deviceId, userId, static_cast<long long>(limit), static_cast<long long>(offset));
 }
 
 void RuleRepository::remove(long long id, long long userId, Success done, Failure fail) const
@@ -81,5 +81,5 @@ void RuleRepository::notifications(long long userId, Success done, Failure fail,
 {
     app().getDbClient("rules")->execSqlAsync(
         "SELECT to_jsonb(n) AS body FROM notifications n WHERE user_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3",
-        std::move(done), std::move(fail), userId, limit, offset);
+        std::move(done), std::move(fail), userId, static_cast<long long>(limit), static_cast<long long>(offset));
 }

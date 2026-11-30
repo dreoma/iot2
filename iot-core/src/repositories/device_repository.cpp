@@ -47,7 +47,7 @@ void DeviceRepository::findAll(long long userId, Success onSuccess, Failure onFa
 {
     db_->execSqlAsync(std::string(kDevicesWithTelemetry) +
                           " WHERE ud.user_id = $1 GROUP BY d.id, ud.user_id ORDER BY d.id LIMIT $2 OFFSET $3",
-                      std::move(onSuccess), std::move(onFailure), userId, limit, offset);
+                      std::move(onSuccess), std::move(onFailure), userId, static_cast<long long>(limit), static_cast<long long>(offset));
 }
 
 void DeviceRepository::findById(long long deviceId, long long userId, Success onSuccess, Failure onFailure)

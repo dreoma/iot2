@@ -266,7 +266,8 @@ finally:
     if user_id is not None:
         # Удаляются только уведомления созданного этим тестом пользователя.
         subprocess.check_call([
-            "docker", "compose", "exec", "-T", "rules-db", "psql",
+            "docker", "compose", "-p", os.getenv("COMPOSE_PROJECT_NAME", "iot2-test"),
+            "exec", "-T", "rules-db", "psql",
             "-U", "rules_user", "-d", "iot_rules", "-c",
             f"DELETE FROM notifications WHERE user_id={int(user_id)}"
         ], cwd=ROOT, stdout=subprocess.DEVNULL)

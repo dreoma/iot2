@@ -34,7 +34,7 @@ docker info
 | --- | --- |
 | C++20, GCC, CMake >= 3.20 | Сборка обоих сервисов |
 | Drogon | HTTP API и клиент PostgreSQL |
-| PostgreSQL 16 / libpq | Данные пользователей, устройств, телеметрия и правила |
+| PostgreSQL 16 / TimescaleDB / libpq | Данные пользователей, устройств, телеметрия и правила |
 | OpenSSL | AES-256-GCM и TLS |
 | libcurl | HTTPS-запросы адаптера и отправка Email по SMTP |
 | tgbot-cpp / TgBot | Telegram, команды `/start` и `/help` |
@@ -192,10 +192,17 @@ docker compose restart core-tls
 ```bash
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml up --build -d --wait
 COMPOSE_PROJECT_NAME=iot2-test CHECK_EMAIL=1 python3 tests/integration.py
+docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml --profile test build api-tests
+docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml --profile test run --rm --no-deps api-tests
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml down
 ```
 
-Тест создаёт своих пользователей, устройства и правила, проверяет телеметрию,
+C++-набор сохраняет проверки из ветки `postman` и добавляет проверки `/api/v1`,
+пагинации, формата ошибок и изоляции пользователей. Зависимости GTest, libcurl,
+OpenSSL и nlohmann_json устанавливаются в тестовый образ. Telegram-регистрация
+проверяется через локальную заглушку.
+
+Python-тест создаёт своих пользователей, устройства и правила, проверяет телеметрию,
 связь с владельцем, снимки событий и доставку писем, затем удаляет свои записи
 из баз. Тестовые письма остаются в локальном Mailpit.
 
