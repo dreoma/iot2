@@ -1,6 +1,7 @@
 #pragma once
 
 #include <drogon/orm/DbClient.h>
+#include <json/value.h>
 
 #include <functional>
 #include <string>
@@ -16,11 +17,15 @@ class DeviceRepository
     void setDb(drogon::orm::DbClientPtr db) { db_ = db; }
 
     void create(const std::string &name, bool notificationsEnabled, long long userId,
-                Success onSuccess, Failure onFailure);
+                Success onSuccess, Failure onFailure,
+                const std::string &apiProtocol = "http-json",
+                const Json::Value &fields = Json::Value(Json::arrayValue));
     void findAll(long long userId, Success onSuccess, Failure onFailure, int limit = 2147483647, int offset = 0);
     void findById(long long deviceId, long long userId, Success onSuccess, Failure onFailure);
     void update(long long deviceId, const std::string &name, bool notificationsEnabled,
-                long long userId, Success onSuccess, Failure onFailure);
+                long long userId, Success onSuccess, Failure onFailure,
+                const Json::Value &configuration = Json::Value(Json::objectValue));
+    void findIngressConfig(long long deviceId, Success onSuccess, Failure onFailure);
     void remove(long long deviceId, long long userId, Success onSuccess, Failure onFailure);
 
   private:

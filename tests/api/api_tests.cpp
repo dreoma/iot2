@@ -1650,3 +1650,66 @@ TEST(VersionedApiTest, DoesNotTrustUserIdFromQueryOrBody)
     activeToken = ownerToken;
     EXPECT_EQ(coreDelete("/api/v1/devices/" + std::to_string(device.at("id").get<long long>())).status, 204);
 }
+
+TEST(DeviceConfigurationTest, PersistsSchemaAndKeepsItOnLegacyUpdates)
+{
+    ensureSession();
+    const Json fields = Json::array({{{"name", "temperature"}, {"type", "number"}, {"unit", "C"}, {"required", true}},
+                                     {{"name", "active"}, {"type", "boolean"}, {"required", false}}});
+    const auto created = corePost("/api/v1/devices", Json{{"name", "configured-sensor"}, {"api_protocol", "https-encrypted"}, {"telemetry_fields", fields}}.dump());
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto device = Json::parse(created.body);
+    const auto path = "/api/v1/devices/" + std::to_string(device.at("id").get<long long>());
+    EXPECT_EQ(device.at("api_protocol"), "https-encrypted");
+    EXPECT_EQ(device.at("telemetry_fields"), fields);
+    const auto updated = corePut(path, R"({"name":"renamed-sensor","notifications_enabled":false})");
+    ASSERT_EQ(updated.status, 200) << updated.body;
+    EXPECT_EQ(Json::parse(updated.body).at("telemetry_fields"), fields);
+    EXPECT_EQ(Json::parse(updated.body).at("api_protocol"), "https-encrypted");
+    const auto fetched = coreGet(path);
+    ASSERT_EQ(fetched.status, 200) << fetched.body;
+    EXPECT_EQ(Json::parse(fetched.body).at("telemetry_fields"), fields);
+    const auto reconfigured = corePut(path, R"({"name":"renamed-sensor","api_protocol":"http-json","telemetry_fields":[]})");
+    ASSERT_EQ(reconfigured.status, 200) << reconfigured.body;
+    EXPECT_TRUE(Json::parse(reconfigured.body).at("telemetry_fields").empty());
+    EXPECT_EQ(Json::parse(reconfigured.body).at("api_protocol"), "http-json");
+    EXPECT_EQ(coreDelete(path).status, 204);
+}
+
+TEST(DeviceConfigurationTest, RejectsInvalidAndDuplicateFieldDefinitions)
+{
+    for (const auto &body : {
+        R"({"name":"bad","api_protocol":"mqtt"})",
+        R"({"name":"bad","telemetry_fields":{}})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"unknown"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"number"},{"name":"temp","type":"string"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"bad-name","type":"number"}]})",
+        R"({"name":"bad","telemetry_fields":[{"name":"temp","type":"number","required":"yes"}]})"
+    }) EXPECT_EQ(corePost("/api/v1/devices", body).status, 400) << body;
+}
+
+TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
+{
+    const Json fields = Json::array({{{"name", "temperature"}, {"type", "number"}},
+                                     {{"name", "active"}, {"type", "boolean"}, {"required", false}}});
+    const auto created = corePost("/devices", Json{{"name", "schema-sensor"}, {"telemetry_fields", fields}}.dump());
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto id = Json::parse(created.body).at("id").get<long long>();
+    const auto path = "/devices/" + std::to_string(id);
+    for (const auto &data : {Json{{"temperature", "hot"}}, Json{{"active", true}}, Json{{"temperature", 20}, {"other", 1}}, Json{{"temperature", 20}, {"active", 1}}})
+    {
+        const auto response = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", data}}.dump());
+        EXPECT_EQ(response.status, 400) << response.body;
+    }
+    EXPECT_TRUE(Json::parse(coreGet(path).body).at("telemetry").empty());
+    const auto rule = corePost("/rules", Json{{"device_id", id}, {"field", "temperature"}, {"operator", "gt"}, {"threshold", 30}, {"message", "schema trigger"}}.dump());
+    ASSERT_EQ(rule.status, 201) << rule.body;
+    for (const int temperature : {20, 35})
+    {
+        const auto saved = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", {{"temperature", temperature}}}}.dump());
+        ASSERT_EQ(saved.status, 201) << saved.body;
+        EXPECT_EQ(Json::parse(saved.body).at("notifications_created"), temperature == 35 ? 1 : 0);
+    }
+    EXPECT_EQ(coreDelete("/rules/" + std::to_string(Json::parse(rule.body).at("id").get<long long>())).status, 204);
+    EXPECT_EQ(coreDelete(path).status, 204);
+}

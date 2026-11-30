@@ -2,6 +2,11 @@
 defineProps({ name: { type: String, required: true }, size: { type: Number, default: 22 } })
 
 const paths = {
+  settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM10 3h4l1 3 3 1 3 3v4l-3 1-1 3-3 3h-4l-1-3-3-1-3-3v-4l3-1 1-3Z',
+  rules: 'M5 4v16M5 8h8M5 16h8M13 5h7v6h-7zM13 13h7v6h-7z',
+  edit: 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14v6Z',
+  trash: 'M4 7h16M9 7V3h6v4M6 7l1 14h10l1-14M10 11v6M14 11v6',
+  copy: 'M8 8h13v13H8zM16 8V3H3v13h5',
   activity: 'M3 12h4l3-7 4 14 3-7h4',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
   chevron: 'm9 6 6 6-6 6',

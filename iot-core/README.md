@@ -13,7 +13,7 @@ libsodium и pkg-config. Docker установит их автоматическ
 
 Перед запуском примените SQL-миграции из `db/` к соответствующим базам. Для
 основной базы порядок такой: `init.sql` для новой базы, затем `telemetry_context.sql`,
-`user_auth.sql`, `telegram_registration.sql` и `timescaledb.sql`.
+`user_auth.sql`, `telegram_registration.sql`, `device_configuration.sql` и `timescaledb.sql`.
 Основной PostgreSQL должен иметь расширение TimescaleDB и
 `shared_preload_libraries=timescaledb`. Для базы правил: `rules.sql` для новой базы, затем
 `notification_context.sql`. Docker Compose применяет их при запуске.
@@ -138,3 +138,29 @@ WHERE id = :'target_user_id'::bigint AND password_hash IS NULL;
 
 `UPDATE 1` означает, что пароль установлен. Передайте пароль пользователю через
 приватный канал. После первого входа пользователь может сменить его.
+
+## Схема полей устройства
+
+`POST /devices` и `PUT /devices/{id}` (включая `/api/v1`) принимают:
+
+```json
+{
+  "name": "Server sensor",
+  "notifications_enabled": true,
+  "api_protocol": "http-json",
+  "telemetry_fields": [
+    {"name": "temperature", "type": "number", "unit": "C", "required": true},
+    {"name": "active", "type": "boolean", "required": false}
+  ]
+}
+```
+
+`api_protocol`: `http-json` или `https-encrypted` — предпочитаемый способ
+подключения, показанный в инструкции устройства. Оба канала используют
+существующий защищённый маршрут Core. Максимум 32 поля; ключ — латинские
+буквы, цифры и `_`, до 64 символов, начинается с буквы или `_`.
+Типы: `number`, `string`, `boolean`, `object`. `required` по умолчанию `true`.
+Неверный тип, отсутствующее обязательное или неизвестное поле дают `400`
+до сохранения телеметрии и оценки правил. Пустая схема принимает любой объект.
+При обновлении без `api_protocol` или `telemetry_fields` существующие
+настройки сохраняются; старые клиенты продолжают работать.

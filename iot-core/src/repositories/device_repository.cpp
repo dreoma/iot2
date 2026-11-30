@@ -1,6 +1,7 @@
 #include "device_repository.h"
 
 #include <utility>
+#include <json/writer.h>
 
 using namespace drogon::orm;
 
@@ -8,7 +9,7 @@ namespace
 {
 // Один запрос возвращает устройство, владельца и всю его телеметрию.
 constexpr const char *kDevicesWithTelemetry = R"SQL(
-SELECT d.id, d.name, d.notifications_enabled, ud.user_id,
+SELECT d.id, d.name, d.notifications_enabled, d.api_protocol, d.telemetry_fields, ud.user_id,
        COALESCE(
            json_agg(
                json_build_object('id', t.id, 'user_id', t.user_id, 'data', t.data, 'received_at', t.received_at)
@@ -30,17 +31,19 @@ void DeviceRepository::create(const std::string &name,
                               bool notificationsEnabled,
                               long long userId,
                               Success onSuccess,
-                              Failure onFailure)
+                              Failure onFailure,
+                              const std::string &apiProtocol, const Json::Value &fields)
 {
     // CTE создаёт устройство и связь с владельцем как одну атомарную операцию.
     db_->execSqlAsync(
         "WITH new_device AS ("
-        "  INSERT INTO devices (name, notifications_enabled) VALUES ($1, $2) RETURNING id, name, notifications_enabled"
+        "  INSERT INTO devices (name, notifications_enabled, api_protocol, telemetry_fields) VALUES ($1, $2, $4, $5::jsonb) RETURNING id, name, notifications_enabled, api_protocol, telemetry_fields"
         "), owner AS ("
         "  INSERT INTO user_devices (user_id, device_id) SELECT $3, id FROM new_device RETURNING user_id, device_id"
-        ") SELECT d.id, d.name, d.notifications_enabled, o.user_id, '[]'::json AS telemetry "
+        ") SELECT d.id, d.name, d.notifications_enabled, d.api_protocol, d.telemetry_fields, o.user_id, '[]'::json AS telemetry "
         "FROM new_device d JOIN owner o ON o.device_id = d.id",
-        std::move(onSuccess), std::move(onFailure), name, notificationsEnabled, userId);
+        std::move(onSuccess), std::move(onFailure), name, notificationsEnabled, userId,
+        apiProtocol, Json::writeString(Json::StreamWriterBuilder(), fields));
 }
 
 void DeviceRepository::findAll(long long userId, Success onSuccess, Failure onFailure, int limit, int offset)
@@ -62,13 +65,16 @@ void DeviceRepository::update(long long deviceId,
                               bool notificationsEnabled,
                               long long userId,
                               Success onSuccess,
-                              Failure onFailure)
+                              Failure onFailure, const Json::Value &configuration)
 {
     db_->execSqlAsync(
-        "UPDATE devices d SET name = $2, notifications_enabled = $3 FROM user_devices ud "
+        "UPDATE devices d SET name = $2, notifications_enabled = $3, "
+        "api_protocol = COALESCE($5::jsonb->>'api_protocol', d.api_protocol), "
+        "telemetry_fields = COALESCE($5::jsonb->'telemetry_fields', d.telemetry_fields) FROM user_devices ud "
         "WHERE d.id = $1 AND ud.device_id = d.id AND ud.user_id = $4 "
-        "RETURNING d.id, d.name, d.notifications_enabled, ud.user_id, '[]'::json AS telemetry",
-        std::move(onSuccess), std::move(onFailure), deviceId, name, notificationsEnabled, userId);
+        "RETURNING d.id, d.name, d.notifications_enabled, d.api_protocol, d.telemetry_fields, ud.user_id, '[]'::json AS telemetry",
+        std::move(onSuccess), std::move(onFailure), deviceId, name, notificationsEnabled, userId,
+        Json::writeString(Json::StreamWriterBuilder(), configuration));
 }
 
 void DeviceRepository::remove(long long deviceId, long long userId, Success onSuccess, Failure onFailure)
@@ -76,4 +82,10 @@ void DeviceRepository::remove(long long deviceId, long long userId, Success onSu
     db_->execSqlAsync("DELETE FROM devices d USING user_devices ud "
                       "WHERE d.id = $1 AND ud.device_id = d.id AND ud.user_id = $2 RETURNING d.id",
                       std::move(onSuccess), std::move(onFailure), deviceId, userId);
+}
+
+void DeviceRepository::findIngressConfig(long long deviceId, Success onSuccess, Failure onFailure)
+{
+    db_->execSqlAsync("SELECT telemetry_fields FROM devices WHERE id=$1",
+        std::move(onSuccess), std::move(onFailure), deviceId);
 }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Icon from './Icon.vue'
+import AsciiGraphic from './AsciiGraphic.vue'
 import { errorMessage, request } from '../api.js'
 
 const emit = defineEmits(['signed-in'])
@@ -151,7 +152,17 @@ async function submit() {
 
 <template>
   <main class="auth-page">
+    <section class="auth-story">
+      <p class="eyebrow"><span class="prompt">$</span> WELCOME TO YOUR CONTROL ROOM</p>
+      <h1>Подключайте.<br />Наблюдайте.<br /><span>Управляйте.</span></h1>
+      <p>Ваши устройства, данные и автоматизация.<br />Один терминал для всего, что важно.</p>
+      <AsciiGraphic />
+      <div class="auth-story-footer"><span>[ HTTP / JSON ]</span><span>[ ENCRYPTED ]</span><span>[ RULE ENGINE ]</span></div>
+    </section>
     <section class="auth-form-card" aria-labelledby="auth-title">
+      <div class="auth-window-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>session.authenticate</span><span>~/studio</span></div>
+      <div class="auth-form-body">
+      <p class="eyebrow">{{ registering ? 'CREATE ACCOUNT' : 'SYSTEM ACCESS' }}</p>
       <div class="tabs auth-tabs" aria-label="Доступ к аккаунту">
         <button type="button" :aria-pressed="!registering" :disabled="pending" @click="registering && resetRegistration('login')">Вход</button>
         <button type="button" :aria-pressed="registering" :disabled="pending" @click="!registering && resetRegistration('email')">Регистрация</button>
@@ -161,7 +172,7 @@ async function submit() {
           <span>{{ index + 1 }}</span>{{ item.label }}
         </li>
       </ol>
-      <h1 id="auth-title">{{ title }}</h1>
+      <h2 id="auth-title">{{ title }}<span class="heading-cursor">_</span></h2>
 
       <div v-if="step === 'telegram'" class="form-stack telegram-step">
         <p>Откройте бота, нажмите «Старт» и вернитесь сюда. Ссылка действует 10 минут.</p>
@@ -197,6 +208,8 @@ async function submit() {
           {{ pending ? 'Подождите…' : step === 'email' ? 'Продолжить' : step === 'password' ? 'Создать аккаунт' : 'Войти' }}
         </button>
       </form>
+      <div class="auth-security"><Icon name="lock" :size="15" /><span>Защищённая сессия · Подтверждение через Telegram</span></div>
+      </div>
     </section>
   </main>
 </template>

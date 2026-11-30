@@ -10,7 +10,7 @@ export default defineConfig(({ command }) => ({
     server: {
       proxy: {
         '^/(api/v1|auth|users|devices|rules)(/|$)': {
-          target: 'https://127.0.0.1:8443',
+          target: process.env.IOT_DEV_CORE_URL || 'https://127.0.0.1:8443',
           agent: new Agent({
             ca: readFileSync(new URL('../certs/ca.crt', import.meta.url)),
             servername: 'core-tls',

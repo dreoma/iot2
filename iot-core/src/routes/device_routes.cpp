@@ -5,6 +5,7 @@
 #include "repositories/telemetry_repository.h"
 #include "services/auth.h"
 #include "services/api.h"
+#include "services/device_schema.h"
 #include "services/rule_engine.h"
 
 #include "crypto/decoder.h"
@@ -25,6 +26,10 @@ void sendError(const std::function<void(const HttpResponsePtr &)> &callback,
 
 bool isValidDeviceBody(const Json::Value *body) {
   return body && body->isObject() && (*body)["name"].isString() &&
+         !(*body)["name"].asString().empty() && (*body)["name"].asString().size() <= 200 &&
+         (!body->isMember("api_protocol") || ((*body)["api_protocol"].isString() &&
+          ((*body)["api_protocol"] == "http-json" || (*body)["api_protocol"] == "https-encrypted"))) &&
+         (!body->isMember("telemetry_fields") || device_schema::validFields((*body)["telemetry_fields"])) &&
          (!body->isMember("notifications_enabled") ||
           (*body)["notifications_enabled"].isBool());
 }
@@ -62,7 +67,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
         if (!isValidDeviceBody(body.get())) {
           sendError(
               callback, k400BadRequest,
-              "name is required and notifications_enabled must be a boolean");
+              "valid name, api_protocol, telemetry_fields and boolean notifications_enabled required");
           return;
         }
         const bool notifications =
@@ -77,7 +82,8 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
             },
             [callback](const DrogonDbException &) {
               sendError(callback, k409Conflict, "user does not exist");
-            });
+            }, body->get("api_protocol", "http-json").asString(),
+            body->get("telemetry_fields", Json::Value(Json::arrayValue)));
       },
       {Post, "UserAuthFilter"});
 
@@ -131,7 +137,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
         if (!isValidDeviceBody(body.get())) {
           sendError(
               callback, k400BadRequest,
-              "name is required and notifications_enabled must be a boolean");
+              "valid name, api_protocol, telemetry_fields and boolean notifications_enabled required");
           return;
         }
         const bool notifications =
@@ -149,7 +155,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
             },
             [callback](const DrogonDbException &) {
               sendError(callback, k409Conflict, "user does not exist");
-            });
+            }, *body);
       },
       {Put, "UserAuthFilter"});
 
@@ -178,7 +184,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
   // Этот маршрут используется http-adapter для сохранения данных устройств.
   app().registerHandler(
       (prefix.empty() ? "/telemetry/encrypted" : prefix + "/telemetry"),
-      [telemetryRepository,
+      [telemetryRepository, repository,
        notifications](const HttpRequestPtr &request,
                       std::function<void(const HttpResponsePtr &)> &&callback) {
         const auto body = request->getJsonObject();
@@ -201,7 +207,14 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
             sendError(callback, k400BadRequest, "invalid encrypted telemetry");
             return;
           }
-          telemetryRepository->create(
+          repository->findIngressConfig(telemetry["device_id"].asInt64(),
+            [callback, notifications, telemetryRepository, telemetry](const Result &configuration) {
+              if (configuration.empty())
+                return sendError(callback, k404NotFound, "device with owner not found");
+              const auto fields = jsonFromDatabase(configuration[0]["telemetry_fields"].as<std::string>());
+              const auto validation = device_schema::validate(fields, telemetry["data"]);
+              if (!validation.empty()) return sendError(callback, k400BadRequest, validation);
+              telemetryRepository->create(
               telemetry["device_id"].asInt64(), telemetry["data"],
               [callback, notifications](const Result &result) {
                 if (result.empty()) {
@@ -252,6 +265,9 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
               [callback](const DrogonDbException &) {
                 sendError(callback, k409Conflict, "device does not exist");
               });
+            }, [callback](const DrogonDbException &) {
+              sendError(callback, k503ServiceUnavailable, "device configuration unavailable");
+            });
         } catch (const std::exception &) {
           sendError(callback, k400BadRequest, "cannot decrypt telemetry");
         }
