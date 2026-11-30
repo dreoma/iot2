@@ -35,6 +35,9 @@ END $$;
 SELECT create_hypertable('device_telemetry', 'received_at', if_not_exists => TRUE, migrate_data => TRUE);
 -- device_telemetry_device_id_idx supports per-device time-range reads.
 -- TimescaleDB also creates its default received_at index. Do not duplicate it.
+-- This existing-main index supports causal predecessor reads, not time ranges.
+-- Reuse its original name so upgrades do not create an equivalent second index.
+CREATE INDEX IF NOT EXISTS telemetry_owner_idx ON device_telemetry(device_id, user_id, id DESC);
 
 CREATE OR REPLACE VIEW telemetry_temperature_10m AS
 SELECT device_id,

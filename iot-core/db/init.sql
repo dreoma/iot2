@@ -35,6 +35,8 @@ CREATE TABLE device_telemetry (
 SELECT create_hypertable('device_telemetry', 'received_at', if_not_exists => TRUE);
 CREATE INDEX device_telemetry_device_id_idx
     ON device_telemetry(device_id, received_at DESC);
+-- Not a duplicate of the time index: predecessor lookup is by owner and id.
+CREATE INDEX telemetry_owner_idx ON device_telemetry(device_id, user_id, id DESC);
 
 CREATE OR REPLACE VIEW telemetry_temperature_10m AS
 SELECT device_id,

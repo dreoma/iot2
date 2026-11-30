@@ -17,7 +17,9 @@ class TelemetryRepository
 
     void create(long long deviceId, const Json::Value &data,
                 Success onSuccess, Failure onFailure);
-    // Non-empty fingerprint claims a permanent receipt atomically with telemetry.
+    // Per-device transaction lock provides a committed predecessor across Core instances.
+    // onSuccess is called only after COMMIT. Non-empty fingerprint claims a
+    // permanent receipt atomically with telemetry.
     // Empty result: no owner/device; replayed=true: receipt already exists.
     void create(long long deviceId, const Json::Value &data,
                 const std::string &fingerprint, Success onSuccess, Failure onFailure);

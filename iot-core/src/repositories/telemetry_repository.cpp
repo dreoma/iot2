@@ -16,36 +16,75 @@ void TelemetryRepository::create(long long deviceId,
     create(deviceId, data, "", std::move(onSuccess), std::move(onFailure));
 }
 
-void TelemetryRepository::create(long long deviceId,
-                                 const Json::Value &data,
-                                 const std::string &fingerprint,
-                                 Success onSuccess,
+void TelemetryRepository::create(long long deviceId, const Json::Value &data,
+                                 const std::string &fingerprint, Success onSuccess,
                                  Failure onFailure)
 {
     Json::StreamWriterBuilder builder;
     const auto dataJson = Json::writeString(builder, data);
-    db_->execSqlAsync(
-        // Предыдущее измерение читается в том же SQL snapshot, что и вставка.
-        "WITH owner AS (SELECT user_id FROM user_devices WHERE device_id=$1 FOR SHARE), "
-        // The unique receipt serializes concurrent retries, including across core processes.
-        // No owner means no receipt. A failed telemetry INSERT rolls back the receipt too.
-        "receipt AS (INSERT INTO telemetry_replay_receipts (fingerprint) "
-        "SELECT decode($3, 'hex') FROM owner WHERE $3 <> '' "
-        "ON CONFLICT (fingerprint) DO NOTHING RETURNING fingerprint), "
-        "previous AS (SELECT data FROM device_telemetry WHERE device_id=$1 "
-        "AND user_id=(SELECT user_id FROM owner) "
-        "ORDER BY received_at DESC, id DESC LIMIT 1), saved AS ("
-        // Владельца определяет БД по device_id; клиент не может подставить user_id.
-        "INSERT INTO device_telemetry (device_id, user_id, data) "
-        "SELECT $1, user_id, $2::jsonb FROM owner "
-        "WHERE $3 = '' OR EXISTS (SELECT 1 FROM receipt) "
-        "RETURNING id, device_id, user_id, data, received_at) "
-        "SELECT s.*, COALESCE((SELECT data FROM previous), '{}'::jsonb) AS previous_data, "
-        "d.notifications_enabled, d.name AS device_name, u.telegram_id, u.mail, "
-        "(s.id IS NULL) AS replayed "
-        "FROM owner o JOIN devices d ON d.id=$1 "
-        "JOIN users u ON u.id=o.user_id LEFT JOIN saved s ON TRUE",
-        std::move(onSuccess), std::move(onFailure), deviceId, dataJson, fingerprint);
+    db_->newTransactionAsync([deviceId, dataJson, fingerprint, onSuccess = std::move(onSuccess),
+                              onFailure = std::move(onFailure)](
+                                 const std::shared_ptr<drogon::orm::Transaction> &transaction) {
+        if (!transaction)
+        {
+            onFailure(drogon::orm::TimeoutError("No connection available for telemetry"));
+            return;
+        }
+        transaction->execSqlAsync(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            [transaction, deviceId, dataJson, fingerprint, onSuccess,
+             onFailure](const drogon::orm::Result &) {
+                // A transaction-scoped lock serializes ingestion across Core processes.
+                // 1229935666 is the dedicated 'IOT2' advisory-lock namespace.
+                // Hash collisions only serialize unrelated devices; they cannot mix data.
+                // The following statement gets a NEW snapshot after waiting for the lock.
+                transaction->execSqlAsync(
+                    "SELECT pg_advisory_xact_lock(1229935666, hashint8($1::bigint))",
+                    [transaction, deviceId, dataJson, fingerprint, onSuccess,
+                     onFailure](const drogon::orm::Result &) {
+                        transaction->execSqlAsync(
+                            "WITH owner AS (SELECT user_id FROM user_devices WHERE device_id=$1 "
+                            "FOR SHARE), "
+                            // The unique receipt serializes concurrent retries, including across
+                            // core processes. No owner means no receipt. A failed telemetry INSERT
+                            // rolls back the receipt too.
+                            "receipt AS (INSERT INTO telemetry_replay_receipts (fingerprint) "
+                            "SELECT decode($3, 'hex') FROM owner WHERE $3 <> '' "
+                            "ON CONFLICT (fingerprint) DO NOTHING RETURNING fingerprint), "
+                            "previous AS (SELECT data FROM device_telemetry WHERE device_id=$1 "
+                            "AND user_id=(SELECT user_id FROM owner) "
+                            // Sequence order, not a transaction start timestamp, defines the
+                            // predecessor.
+                            "ORDER BY id DESC LIMIT 1), saved AS ("
+                            // Владельца определяет БД по device_id; клиент не может подставить
+                            // user_id.
+                            "INSERT INTO device_telemetry (device_id, user_id, data, received_at) "
+                            "SELECT $1, user_id, $2::jsonb, clock_timestamp() FROM owner "
+                            "WHERE $3 = '' OR EXISTS (SELECT 1 FROM receipt) "
+                            "RETURNING id, device_id, user_id, data, received_at) "
+                            "SELECT s.*, COALESCE((SELECT data FROM previous), '{}'::jsonb) AS "
+                            "previous_data, "
+                            "d.notifications_enabled, d.name AS device_name, u.telegram_id, "
+                            "u.mail, "
+                            "(s.id IS NULL) AS replayed "
+                            "FROM owner o JOIN devices d ON d.id=$1 "
+                            "JOIN users u ON u.id=o.user_id LEFT JOIN saved s ON TRUE",
+                            [transaction, onSuccess, onFailure](const drogon::orm::Result &rows) {
+                                transaction->setCommitCallback(
+                                    [rows, onSuccess, onFailure](bool committed) {
+                                        if (committed)
+                                            onSuccess(rows);
+                                        else
+                                            onFailure(drogon::orm::TransactionRollback(
+                                                "Telemetry commit failed"));
+                                    });
+                            },
+                            onFailure, deviceId, dataJson, fingerprint);
+                    },
+                    onFailure, deviceId);
+            },
+            onFailure);
+    });
 }
 
 void TelemetryRepository::list(long long deviceId, long long userId, const std::string &from,
