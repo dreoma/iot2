@@ -27,6 +27,10 @@ NotificationService::NotificationService(std::vector<std::unique_ptr<INotifier>>
 }
 
 NotificationService::~NotificationService() {
+    stop();
+}
+
+void NotificationService::stop() {
     { std::lock_guard<std::mutex> l(m_); stop_ = true; }
     cv_.notify_all();
     if (th_.joinable()) th_.join();
@@ -36,20 +40,50 @@ void NotificationService::notify(Notification n) {
     {
         std::lock_guard<std::mutex> l(m_);
         if (stop_) return;
+        if (deliveryTask_)
+            throw std::logic_error("persistent notifications must be committed to the outbox");
         q_.push(std::move(n));
     }
+    cv_.notify_one();
+}
+
+void NotificationService::wake() {
+    { std::lock_guard<std::mutex> l(m_); wakeRequested_ = true; }
     cv_.notify_one();
 }
 
 void NotificationService::worker() {
     for (;;) {
         Notification n;
+        std::function<bool(INotifier&)> delivery;
         {
             std::unique_lock<std::mutex> l(m_);
-            cv_.wait(l, [&] { return stop_ || !q_.empty(); });
-            if (stop_ && q_.empty()) return;
-            n = std::move(q_.front());
-            q_.pop();
+            if (deliveryTask_)
+                cv_.wait_for(l, std::chrono::milliseconds(250),
+                             [&] { return stop_ || wakeRequested_; });
+            else
+                cv_.wait(l, [&] { return stop_ || !q_.empty() || deliveryTask_; });
+            if (stop_ && (deliveryTask_ || q_.empty())) return;
+            wakeRequested_ = false;
+            delivery = deliveryTask_;
+            if (!delivery) {
+                n = std::move(q_.front());
+                q_.pop();
+            }
+        }
+        if (delivery) {
+            bool worked = false;
+            for (auto& notifier : notifiers_) {
+                try { worked = delivery(*notifier) || worked; }
+                catch (...) {
+                    // Keep pending rows in PostgreSQL; never log credentials/SQL.
+                    try { std::cerr << "[notify] persistent delivery unavailable\n"; } catch (...) {}
+                    std::unique_lock<std::mutex> lock(m_);
+                    cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stop_; });
+                }
+            }
+            if (worked) wake();
+            continue;
         }
         for (auto& notifier : notifiers_) {      // ошибка одного канала не мешает другому
             bool sent = false;

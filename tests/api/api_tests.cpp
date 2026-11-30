@@ -1013,6 +1013,52 @@ TEST(IntegrationApiTest, TelemetryTriggersRuleNotification)
         std::string::npos
     ) << "Notification was not created";
 
+    // Opt-in on the isolated Telegram+Mailpit stack, never on real providers.
+    if (setting("IOT_TEST_DELIVERY", "") == "1")
+    {
+        bool delivered = false;
+        const auto deliveryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        do {
+            const auto response = coreGet(notificationsPath);
+            if (response.status == 200) {
+                for (const auto &event : Json::parse(response.body)) {
+                    if (event.value("rule_id", 0LL) != ruleId) continue;
+                    const auto &channels = event.at("deliveries");
+                    delivered = channels.size() == 2;
+                    for (const auto &channel : channels)
+                        delivered = delivered && channel.at("status") == "sent";
+                }
+            }
+            if (delivered) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        } while (std::chrono::steady_clock::now() < deliveryDeadline);
+        EXPECT_TRUE(delivered) << "Both persistent channel jobs must reach sent";
+
+        const auto telegram = HttpClient::post(TELEGRAM_URL + "/replies",
+            Json{{"chat_id", timestamp}}.dump());
+        EXPECT_EQ(telegram.status, 200);
+        EXPECT_NE(telegram.body.find(ruleMessage), std::string::npos);
+        const auto mailpit = setting("IOT_TEST_MAILPIT_URL", "");
+        EXPECT_FALSE(mailpit.empty()) << "Isolated Mailpit API URL is required";
+        if (!mailpit.empty()) {
+            const auto list = HttpClient::get(mailpit + "/api/v1/messages");
+            EXPECT_EQ(list.status, 200);
+            std::string messageId;
+            const auto recipient = "integration-test-" + telegramId + "@example.com";
+            const auto messages = Json::parse(list.body);
+            for (const auto &message : messages.at("messages"))
+                for (const auto &to : message.at("To"))
+                    if (to.at("Address") == recipient) messageId = message.at("ID");
+            EXPECT_FALSE(messageId.empty());
+            if (!messageId.empty()) {
+                const auto message = HttpClient::get(mailpit + "/api/v1/message/" + messageId);
+                EXPECT_EQ(message.status, 200);
+                EXPECT_NE(Json::parse(message.body).at("Text").get<std::string>().find(ruleMessage),
+                          std::string::npos);
+            }
+        }
+    }
+
     // 6. Удаляем тестовые данные.
 
     const auto deleteRuleResponse = coreDelete(
@@ -1626,6 +1672,43 @@ TEST(TelemetryApiTest, RejectsEncryptedTelemetryWithoutDeviceId)
     EXPECT_EQ(response.status, 400);
 }
 
+TEST(TelemetryApiTest, RejectsReplayAcrossPrefixesWithoutDuplicatingMeasurement)
+{
+    ensureSession();
+    const auto created = corePost("/devices", R"({"name":"replay-sensor","notifications_enabled":false})");
+    ASSERT_EQ(created.status, 201) << created.body;
+    const auto device = Json::parse(created.body);
+    const auto id = device.at("id").get<long long>();
+    struct Cleanup
+    {
+        long long id;
+        ~Cleanup() { try { coreDelete("/devices/" + std::to_string(id)); } catch (...) {} }
+    } cleanup{id};
+    const auto plaintext = Json{{"device_id", id}, {"user_id", 9223372036854775807LL},
+                                {"data", {{"temperature", 22.5}}}}.dump();
+    int accepted = 0;
+    for (const std::string firstPath : {"/telemetry/encrypted", "/api/v1/telemetry"})
+    {
+        // A fresh nonce permits another measurement, even for identical plaintext.
+        const auto body = Json{{"payload", encryptForCore(plaintext)}}.dump();
+        const auto saved = rawCore("POST", firstPath, body);
+        ASSERT_EQ(saved.status, 201) << saved.body;
+        ++accepted;
+        EXPECT_EQ(Json::parse(saved.body).at("user_id"), device.at("user_id"));
+        for (const std::string replayPath : {"/telemetry/encrypted", "/api/v1/telemetry"})
+        {
+            const auto replay = rawCore("POST", replayPath, body);
+            EXPECT_EQ(replay.status, 409) << replayPath << ": " << replay.body;
+        }
+        for (const std::string prefix : {"", "/api/v1"})
+        {
+            const auto listed = coreGet(prefix + "/devices/" + std::to_string(id) + "/telemetry");
+            ASSERT_EQ(listed.status, 200) << listed.body;
+            EXPECT_EQ(Json::parse(listed.body).size(), accepted);
+        }
+    }
+}
+
 TEST(TelemetryApiTest, RejectsEncryptedTelemetryWithStringDeviceId)
 {
     const std::string plaintext =
@@ -1666,12 +1749,9 @@ TEST(TelemetryApiTest, RejectsTelemetryForUnknownDevice)
     const std::string body =
         R"({"payload":")" + encryptForCore(plaintext) + R"("})";
 
-    const auto response = corePost(
-        "/telemetry/encrypted",
-        body
-    );
-
-    EXPECT_EQ(response.status, 404);
+    for (const std::string path : {"/telemetry/encrypted", "/api/v1/telemetry"})
+        for (int retry = 0; retry < 2; ++retry)
+            EXPECT_EQ(rawCore("POST", path, body).status, 404);
 }
 void cleanupTestUsers()
 {

@@ -110,10 +110,55 @@ void UserRepository::findById(int64_t userId, Success onSuccess, Failure onFailu
 
 void UserRepository::remove(int64_t userId, Success onSuccess, Failure onFailure)
 {
-    db_->execSqlAsync("DELETE FROM users WHERE id = $1 RETURNING id",
-                      std::move(onSuccess),
-                      std::move(onFailure),
-                      userId);
+    db_->newTransactionAsync(
+        [userId, onSuccess = std::move(onSuccess), onFailure = std::move(onFailure)]
+        (const std::shared_ptr<Transaction> &transaction) {
+            if (!transaction)
+            {
+                onFailure(TimeoutError("No connection available for user deletion"));
+                return;
+            }
+
+            // Нужен новый snapshot после ожидания блокировки пользователя:
+            // создание устройства могло завершиться, пока мы ждали его FK-lock.
+            transaction->execSqlAsync("SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+                [transaction, userId, onSuccess, onFailure](const Result &) {
+                    // FOR UPDATE конфликтует с FK KEY SHARE: новые устройства и
+                    // передачи этому пользователю ждут завершения удаления.
+                    transaction->execSqlAsync("SELECT id FROM users WHERE id=$1 FOR UPDATE",
+                        [transaction, userId, onSuccess, onFailure](const Result &) {
+                            transaction->execSqlAsync(R"SQL(
+                                WITH owned AS MATERIALIZED (
+                                    SELECT device_id FROM user_devices
+                                    WHERE user_id=$1 ORDER BY device_id FOR UPDATE
+                                )
+                                DELETE FROM devices d USING owned
+                                WHERE d.id=owned.device_id
+                            )SQL",
+                                // Блокируем именно строки владения до DELETE.
+                                // После ожидания FOR UPDATE перепроверяет user_id;
+                                // переданное другому устройство сюда не попадёт.
+                                // Зависимые строки удаляют существующие FK CASCADE.
+                                [transaction, userId, onSuccess, onFailure](const Result &) {
+                                    transaction->execSqlAsync(
+                                        "DELETE FROM users WHERE id=$1 RETURNING id",
+                                        [transaction, onSuccess, onFailure](const Result &rows) {
+                                            // Drogon делает COMMIT при освобождении
+                                            // transaction; до этого успех сообщать нельзя.
+                                            transaction->setCommitCallback(
+                                                [rows, onSuccess, onFailure](bool committed) {
+                                                    if (committed)
+                                                        onSuccess(rows);
+                                                    else
+                                                        onFailure(TransactionRollback(
+                                                            "User deletion commit failed"));
+                                                });
+                                        }, onFailure, userId);
+                                }, onFailure, userId);
+                        }, onFailure, userId);
+                }, onFailure);
+            // При SQL-ошибке Drogon откатывает всю транзакцию и вызывает onFailure.
+        });
 }
 
 void UserRepository::credentials(const std::string &mail, Success done, Failure fail)

@@ -51,7 +51,6 @@ void RuleEngine::evaluate(const Json::Value &stored, Done done) const
     repository.active(stored["device_id"].asInt64(), stored["user_id"].asInt64(),
         [stored, done, notifications](const Result &rules) {
             Json::Value pending(Json::arrayValue);
-            std::vector<Notification> messages;
             for (const auto &row : rules)
             {
                 const auto rule = ruleJson(row);
@@ -79,32 +78,13 @@ void RuleEngine::evaluate(const Json::Value &stored, Done done) const
                 context["telemetry"]["previous_data"] = stored["previous_data"];
                 notification["context"] = context;
                 pending.append(notification);
-                Notification message;
-                message.userId = stored["user_id"].asInt64();
-                message.deviceId = stored["device_id"].asInt64();
-                message.telemetryId = stored["id"].asInt64();
-                message.ruleId = rule["id"].asInt64();
-                message.condition = field + " " + rule["operator"].asString();
-                if (rule["operator"] != "changed")
-                    message.condition += " " + Json::writeString(Json::StreamWriterBuilder(), rule["threshold"]);
-                message.sensorId = std::to_string(stored["device_id"].asInt64());
-                message.deviceName = stored["device_name"].asString();
-                message.message = rule["message"].asString();
-                message.field = field;
-                message.previousValue = Json::writeString(Json::StreamWriterBuilder(), stored["previous_data"][field]);
-                message.currentValue = Json::writeString(Json::StreamWriterBuilder(), stored["data"][field]);
-                if (stored["data"][field].isNumeric()) message.value = stored["data"][field].asDouble();
-                message.time = stored["received_at"].asString();
-                message.email = stored["mail"].asString();
-                message.userName = message.email; // В iot2 у пользователя нет отдельного имени.
-                message.telegramChatId = std::to_string(stored["telegram_id"].asInt64());
-                messages.push_back(std::move(message));
             }
             if (pending.empty()) { done(true, 0); return; }
             RuleRepository().enqueue(pending,
-                [done, notifications, messages](const Result &rows) {
-                    // Отправляем только после сохранения истории срабатывания.
-                    for (const auto &message : messages) notifications->notify(message);
+                [done, notifications](const Result &rows) {
+                    // History and channel jobs are committed together. The worker
+                    // also polls after a restart, so this wakeup is only a shortcut.
+                    notifications->wake();
                     done(true, static_cast<int>(rows.size()));
                 },
                 [done](const DrogonDbException &) { done(false, 0); });

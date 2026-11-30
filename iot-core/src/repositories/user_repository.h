@@ -27,6 +27,8 @@ class UserRepository
                 Success onSuccess,
                 Failure onFailure);
     void findById(int64_t userId, Success onSuccess, Failure onFailure);
+    // Удаляет пользователя и его текущие устройства одной транзакцией.
+    // onSuccess получает RETURNING id только после успешного COMMIT.
     void remove(int64_t userId, Success onSuccess, Failure onFailure);
     void credentials(const std::string &mail, Success done, Failure fail);
     void sessionCredentials(const std::string &digest, Success done, Failure fail);

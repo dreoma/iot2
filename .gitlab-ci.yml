@@ -12,6 +12,31 @@ api-tests:
     - cmake --build build/api-tests -j2
     - ctest --test-dir build/api-tests -L unit --output-on-failure
 
+postgres-tests:
+  stage: test
+  image: ubuntu:24.04
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_DB: iot_test
+    POSTGRES_USER: iot_test
+    POSTGRES_PASSWORD: ci-isolated-test-only
+    IOT_TEST_PG_CONN: "host=postgres dbname=iot_test user=iot_test password=ci-isolated-test-only connect_timeout=5"
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libgtest-dev libdrogon-dev libcurl4-openssl-dev libpq-dev postgresql-client libjsoncpp-dev libc-ares-dev libbrotli-dev libmariadb-dev libmariadb-dev-compat libhiredis-dev libsqlite3-dev libssl-dev libyaml-cpp-dev uuid-dev zlib1g-dev
+    - for attempt in $(seq 1 30); do pg_isready -h postgres -U iot_test -d iot_test && break; sleep 1; done
+    - pg_isready -h postgres -U iot_test -d iot_test
+  script:
+    - cmake -S tests/postgres -B build/postgres-tests
+    - cmake --build build/postgres-tests -j2
+    - ctest --test-dir build/postgres-tests --output-on-failure
+    - cmake -S tests/outbox -B build/outbox-tests
+    - cmake --build build/outbox-tests -j2
+    - ctest --test-dir build/outbox-tests --output-on-failure
+  # Mailpit delivery test is skipped unless its two localhost URLs are supplied.
+
 build-services:
   stage: test
   image: docker:27-cli

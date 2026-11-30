@@ -17,6 +17,10 @@ class TelemetryRepository
 
     void create(long long deviceId, const Json::Value &data,
                 Success onSuccess, Failure onFailure);
+    // Non-empty fingerprint claims a permanent receipt atomically with telemetry.
+    // Empty result: no owner/device; replayed=true: receipt already exists.
+    void create(long long deviceId, const Json::Value &data,
+                const std::string &fingerprint, Success onSuccess, Failure onFailure);
     void list(long long deviceId, long long userId, const std::string &from, const std::string &to,
               int limit, int offset, Success onSuccess, Failure onFailure);
     void aggregateTemperature(long long deviceId, long long userId, const std::string &from,

@@ -39,7 +39,9 @@ services:
         condition: service_healthy
     volumes:
       - ./iot-core/db/telemetry_context.sql:/migrations/telemetry_context.sql:ro
+      - ./iot-core/db/telemetry_replay.sql:/migrations/telemetry_replay.sql:ro
       - ./iot-core/db/notification_context.sql:/migrations/notification_context.sql:ro
+      - ./iot-core/db/notification_delivery.sql:/migrations/notification_delivery.sql:ro
       - ./iot-core/db/user_auth.sql:/migrations/user_auth.sql:ro
       - ./iot-core/db/telegram_registration.sql:/migrations/telegram_registration.sql:ro
       - ./iot-core/db/timescaledb.sql:/migrations/timescaledb.sql:ro
@@ -48,11 +50,13 @@ services:
     command:
       - |
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_context.sql
+        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_replay.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/user_auth.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telegram_registration.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/device_configuration.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/timescaledb.sql
         PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_context.sql
+        PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_delivery.sql
 
   iot-core:
     build:

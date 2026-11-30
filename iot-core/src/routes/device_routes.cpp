@@ -312,8 +312,9 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
           Json::Value telemetry;
           Json::CharReaderBuilder reader;
           std::string errors;
+          std::string fingerprint;
           std::istringstream stream(
-              decoder.decrypt((*body)["payload"].asString()));
+              decoder.decrypt((*body)["payload"].asString(), fingerprint));
           if (!Json::parseFromStream(reader, stream, &telemetry, &errors) ||
               !telemetry.isMember("device_id") ||
               !telemetry["device_id"].isInt64() ||
@@ -322,14 +323,14 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
             return;
           }
           repository->findIngressConfig(telemetry["device_id"].asInt64(),
-            [callback, notifications, telemetryRepository, telemetry](const Result &configuration) {
+            [callback, notifications, telemetryRepository, telemetry, fingerprint](const Result &configuration) {
               if (configuration.empty())
                 return sendError(callback, k404NotFound, "device with owner not found");
               const auto fields = jsonFromDatabase(configuration[0]["telemetry_fields"].as<std::string>());
               const auto validation = device_schema::validate(fields, telemetry["data"]);
               if (!validation.empty()) return sendError(callback, k400BadRequest, validation);
               telemetryRepository->create(
-              telemetry["device_id"].asInt64(), telemetry["data"],
+              telemetry["device_id"].asInt64(), telemetry["data"], fingerprint,
               [callback, notifications](const Result &result) {
                 if (result.empty()) {
                   sendError(callback, k404NotFound,
@@ -337,6 +338,10 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
                   return;
                 }
                 const auto &row = result[0];
+                if (row["replayed"].as<bool>()) {
+                  sendError(callback, k409Conflict, "telemetry packet already accepted");
+                  return;
+                }
                 Json::Value saved;
                 saved["id"] = Json::Int64(row["id"].as<long long>());
                 saved["device_id"] =
@@ -377,7 +382,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
                     });
               },
               [callback](const DrogonDbException &) {
-                sendError(callback, k409Conflict, "device does not exist");
+                sendError(callback, k503ServiceUnavailable, "telemetry storage unavailable");
               });
             }, [callback](const DrogonDbException &) {
               sendError(callback, k503ServiceUnavailable, "device configuration unavailable");

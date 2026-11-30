@@ -268,7 +268,7 @@ TEST(NotificationServiceTest, ConcurrentProducersAreDrainedExactlyOnceInOrderPer
     for (int producer = 0; producer < producerCount; ++producer) {
         int next = producer * notificationsPerProducer;
         for (int64_t id : received) {
-            if (id / notificationsPerProducer == producer) EXPECT_EQ(id, next++);
+            if (id / notificationsPerProducer == producer) { EXPECT_EQ(id, next++); }
         }
         EXPECT_EQ(next, (producer + 1) * notificationsPerProducer);
     }

@@ -21,6 +21,8 @@ add_executable(iot-core
     src/repositories/rule_repository.cpp
     src/services/rule_engine.cpp
     src/services/NotificationService.cpp
+    src/services/NotificationService_db.cpp
+    src/repositories/notification_delivery_repository.cpp
     src/notifications/TelegramNotifier.cpp
     src/notifications/EmailNotifier.cpp
     src/repositories/user_repository.cpp

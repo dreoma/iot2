@@ -59,6 +59,13 @@ Decoder::Decoder(const std::string &keyHex) : key_(keyHex)
 
 std::string Decoder::decrypt(const std::string &encrypted) const
 {
+    std::string fingerprint;
+    return decrypt(encrypted, fingerprint);
+}
+
+std::string Decoder::decrypt(const std::string &encrypted, std::string &fingerprint) const
+{
+    fingerprint.clear();
     const auto key = crypto_detail::keyBytes(key_);
     const auto packet = fromBase64(encrypted);
     constexpr size_t nonceSize = 12;
@@ -88,6 +95,19 @@ std::string Decoder::decrypt(const std::string &encrypted) const
                                EVP_DecryptFinal_ex(ctx.get(), plainText.data() + plainSize, &finalSize) == 1;
     if (!authenticated)
         throw std::runtime_error("encrypted payload authentication failed");
+
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestSize = 0;
+    if (EVP_Digest(packet.data(), packet.size(), digest, &digestSize, EVP_sha256(), nullptr) != 1 ||
+        digestSize != 32)
+        throw std::runtime_error("cannot fingerprint encrypted payload");
+    constexpr char hex[] = "0123456789abcdef";
+    fingerprint.reserve(digestSize * 2);
+    for (unsigned int i = 0; i < digestSize; ++i)
+    {
+        fingerprint.push_back(hex[digest[i] >> 4]);
+        fingerprint.push_back(hex[digest[i] & 15]);
+    }
 
     return std::string(reinterpret_cast<char *>(plainText.data()), plainSize + finalSize);
 }

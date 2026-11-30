@@ -55,6 +55,10 @@ int main(int argc, char **argv)
     // Один сервис с обоими каналами — без дублирования бота из исходного main.cc.
     auto notifications = std::make_shared<NotificationService>(std::move(notifiers));
     drogon::app().loadConfigFile(env("IOT_CONFIG_FILE", "config.json"));
+    drogon::app().registerBeginningAdvice([notifications] {
+        notifications->startPersistentDelivery(drogon::app().getDbClient("rules"),
+                                                drogon::app().getDbClient("postgres"));
+    });
     if (telegram)
         drogon::app().registerBeginningAdvice([telegram] {
             telegram->start(std::make_shared<UserRepository>(drogon::app().getDbClient("postgres")));
@@ -72,6 +76,7 @@ int main(int argc, char **argv)
         done(drogon::HttpResponse::newHttpJsonResponse(status));
     }, {drogon::Get});
     drogon::app().run();
+    notifications->stop();
     if (telegram)
         telegram->stop();
 }

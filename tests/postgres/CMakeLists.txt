@@ -12,3 +12,11 @@ target_include_directories(repository_tests PRIVATE ../../iot-core/src)
 target_link_libraries(repository_tests PRIVATE Drogon::Drogon GTest::gtest_main)
 enable_testing()
 add_test(NAME repository_tests COMMAND repository_tests)
+
+add_executable(user_repository_tests
+    user_repository_tests.cpp
+    ../../iot-core/src/repositories/user_repository.cpp
+)
+target_include_directories(user_repository_tests PRIVATE ../../iot-core/src)
+target_link_libraries(user_repository_tests PRIVATE Drogon::Drogon GTest::gtest_main)
+add_test(NAME user_repository_tests COMMAND user_repository_tests)

@@ -15,7 +15,8 @@
       "dbname": "iot_core",
       "user": "iot_user",
       "passwd": "iot_password",
-      "connection_number": 1
+      "number_of_connections": 1,
+      "timeout": 5
     },
     {
       "name": "rules",
@@ -25,7 +26,8 @@
       "dbname": "iot_rules",
       "user": "rules_user",
       "passwd": "rules_password",
-      "connection_number": 1
+      "number_of_connections": 1,
+      "timeout": 5
     }
   ]
 }

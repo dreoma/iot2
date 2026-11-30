@@ -38,5 +38,7 @@ services:
       IOT_TEST_CORE_RESOLVE: ""
       IOT_TEST_ADAPTER_URL: http://http-adapter:8081
       IOT_TEST_TELEGRAM_URL: http://telegram-test:8085
+      IOT_TEST_DELIVERY: "1"
+      IOT_TEST_MAILPIT_URL: http://mailpit:8025
     volumes:
       - ./certs/ca.crt:/app/certs/ca.crt:ro

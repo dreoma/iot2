@@ -103,3 +103,24 @@ TEST(CryptoTest, RejectsNonCanonicalBase64PaddingBits)
     packet[position] = alphabet[digit + 1];  // Changes only unused low-order bits.
     EXPECT_THROW(decoder.decrypt(packet), std::runtime_error);
 }
+
+TEST(CryptoTest, ReturnsStableFingerprintOnlyAfterAuthentication)
+{
+    const Encoder encoder(std::string(64, 'a'));
+    const Decoder decoder(std::string(64, 'a'));
+    const auto packet = encoder.encrypt("measurement");
+    std::string first = "stale", second;
+    EXPECT_EQ(decoder.decrypt(packet, first), "measurement");
+    EXPECT_EQ(first.size(), 64u);
+    EXPECT_EQ(decoder.decrypt(packet, second), "measurement");
+    EXPECT_EQ(first, second);
+    decoder.decrypt(encoder.encrypt("measurement"), second);
+    EXPECT_NE(first, second);  // A new nonce makes this a distinct packet.
+    auto corrupted = packet;
+    corrupted[0] = corrupted[0] == 'A' ? 'B' : 'A';
+    EXPECT_THROW(decoder.decrypt(corrupted, second), std::runtime_error);
+    EXPECT_TRUE(second.empty());
+    second = "stale";
+    EXPECT_THROW(decoder.decrypt("invalid base64", second), std::runtime_error);
+    EXPECT_TRUE(second.empty());
+}
