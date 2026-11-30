@@ -3,6 +3,7 @@
 #include "notifications/TelegramNotifier.h"
 #include "notifications/EmailNotifier.h"
 #include "services/NotificationService.h"
+#include "services/RuleEvaluationService.h"
 #include "crypto/decoder.h"
 #include "services/auth.h"
 #include "repositories/user_repository.h"
@@ -54,8 +55,10 @@ int main(int argc, char **argv)
             url, env("IOT_SMTP_USER"), env("IOT_SMTP_PASSWORD"), env("IOT_SMTP_FROM", "iot@example.com")}));
     // Один сервис с обоими каналами — без дублирования бота из исходного main.cc.
     auto notifications = std::make_shared<NotificationService>(std::move(notifiers));
+    auto evaluations = std::make_shared<RuleEvaluationService>(notifications);
     drogon::app().loadConfigFile(env("IOT_CONFIG_FILE", "config.json"));
-    drogon::app().registerBeginningAdvice([notifications] {
+    drogon::app().registerBeginningAdvice([notifications, evaluations] {
+        evaluations->start(drogon::app().getDbClient("postgres"), drogon::app().getDbClient("rules"));
         notifications->startPersistentDelivery(drogon::app().getDbClient("rules"),
                                                 drogon::app().getDbClient("postgres"));
     });
@@ -64,10 +67,10 @@ int main(int argc, char **argv)
             telegram->start(std::make_shared<UserRepository>(drogon::app().getDbClient("postgres")));
         });
     registerUserRoutes([telegram] { return telegram ? telegram->username() : std::string{}; });
-    registerDeviceRoutes(notifications);
+    registerDeviceRoutes(evaluations);
     registerRuleRoutes();
     registerUserRoutes([telegram] { return telegram ? telegram->username() : std::string{}; }, "/api/v1");
-    registerDeviceRoutes(notifications, "/api/v1");
+    registerDeviceRoutes(evaluations, "/api/v1");
     registerRuleRoutes("/api/v1");
     drogon::app().registerHandler("/health", [](const drogon::HttpRequestPtr &,
         std::function<void(const drogon::HttpResponsePtr &)> &&done) {
@@ -76,6 +79,7 @@ int main(int argc, char **argv)
         done(drogon::HttpResponse::newHttpJsonResponse(status));
     }, {drogon::Get});
     drogon::app().run();
+    evaluations->stop();
     notifications->stop();
     if (telegram)
         telegram->stop();

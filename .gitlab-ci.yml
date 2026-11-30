@@ -35,6 +35,9 @@ postgres-tests:
     - cmake -S tests/outbox -B build/outbox-tests
     - cmake --build build/outbox-tests -j2
     - ctest --test-dir build/outbox-tests --output-on-failure
+    - cmake -S tests/rule_evaluation -B build/rule-evaluation-tests
+    - cmake --build build/rule-evaluation-tests -j2
+    - ctest --test-dir build/rule-evaluation-tests --output-on-failure
   # Mailpit delivery test is skipped unless its two localhost URLs are supplied.
 
 nginx-tests:

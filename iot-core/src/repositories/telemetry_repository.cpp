@@ -18,11 +18,11 @@ void TelemetryRepository::create(long long deviceId,
 
 void TelemetryRepository::create(long long deviceId, const Json::Value &data,
                                  const std::string &fingerprint, Success onSuccess,
-                                 Failure onFailure)
+                                 Failure onFailure, const std::string &credentialDigest)
 {
     Json::StreamWriterBuilder builder;
     const auto dataJson = Json::writeString(builder, data);
-    db_->newTransactionAsync([deviceId, dataJson, fingerprint, onSuccess = std::move(onSuccess),
+    db_->newTransactionAsync([deviceId, dataJson, fingerprint, credentialDigest, onSuccess = std::move(onSuccess),
                               onFailure = std::move(onFailure)](
                                  const std::shared_ptr<drogon::orm::Transaction> &transaction) {
         if (!transaction)
@@ -32,7 +32,7 @@ void TelemetryRepository::create(long long deviceId, const Json::Value &data,
         }
         transaction->execSqlAsync(
             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
-            [transaction, deviceId, dataJson, fingerprint, onSuccess,
+            [transaction, deviceId, dataJson, fingerprint, credentialDigest, onSuccess,
              onFailure](const drogon::orm::Result &) {
                 // A transaction-scoped lock serializes ingestion across Core processes.
                 // 1229935666 is the dedicated 'IOT2' advisory-lock namespace.
@@ -40,11 +40,13 @@ void TelemetryRepository::create(long long deviceId, const Json::Value &data,
                 // The following statement gets a NEW snapshot after waiting for the lock.
                 transaction->execSqlAsync(
                     "SELECT pg_advisory_xact_lock(1229935666, hashint8($1::bigint))",
-                    [transaction, deviceId, dataJson, fingerprint, onSuccess,
+                    [transaction, deviceId, dataJson, fingerprint, credentialDigest, onSuccess,
                      onFailure](const drogon::orm::Result &) {
                         transaction->execSqlAsync(
-                            "WITH owner AS (SELECT user_id FROM user_devices WHERE device_id=$1 "
-                            "FOR SHARE), "
+                            // Lock credentials and ownership until COMMIT, including against rotation.
+                            "WITH owner AS (SELECT ud.user_id FROM user_devices ud JOIN devices d "
+                            "ON d.id=ud.device_id WHERE ud.device_id=$1 "
+                            "AND ($4 = '' OR d.ingress_token_digest=$4) FOR SHARE OF ud,d), "
                             // The unique receipt serializes concurrent retries, including across
                             // core processes. No owner means no receipt. A failed telemetry INSERT
                             // rolls back the receipt too.
@@ -61,11 +63,20 @@ void TelemetryRepository::create(long long deviceId, const Json::Value &data,
                             "INSERT INTO device_telemetry (device_id, user_id, data, received_at) "
                             "SELECT $1, user_id, $2::jsonb, clock_timestamp() FROM owner "
                             "WHERE $3 = '' OR EXISTS (SELECT 1 FROM receipt) "
-                            "RETURNING id, device_id, user_id, data, received_at) "
+                            "RETURNING id, device_id, user_id, data, received_at), "
+                            "evaluation AS (INSERT INTO telemetry_rule_jobs "
+                            "(telemetry_id,device_id,user_id,context) "
+                            "SELECT s.id,s.device_id,s.user_id,jsonb_build_object("
+                            "'id',s.id,'device_id',s.device_id,'user_id',s.user_id,'data',s.data,"
+                            "'received_at',s.received_at,'device_name',d.name,'mail',COALESCE(u.mail,''),"
+                            "'telegram_id',u.telegram_id,'notifications_enabled',d.notifications_enabled,"
+                            "'previous_data',COALESCE((SELECT data FROM previous),'{}'::jsonb)) "
+                            "FROM saved s JOIN devices d ON d.id=s.device_id JOIN users u ON u.id=s.user_id "
+                            "WHERE d.notifications_enabled RETURNING telemetry_id,lease_token) "
                             "SELECT s.*, COALESCE((SELECT data FROM previous), '{}'::jsonb) AS "
                             "previous_data, "
                             "d.notifications_enabled, d.name AS device_name, u.telegram_id, "
-                            "u.mail, "
+                            "u.mail, (SELECT lease_token::text FROM evaluation WHERE telemetry_id=s.id) AS evaluation_lease, "
                             "(s.id IS NULL) AS replayed "
                             "FROM owner o JOIN devices d ON d.id=$1 "
                             "JOIN users u ON u.id=o.user_id LEFT JOIN saved s ON TRUE",
@@ -79,7 +90,7 @@ void TelemetryRepository::create(long long deviceId, const Json::Value &data,
                                                 "Telemetry commit failed"));
                                     });
                             },
-                            onFailure, deviceId, dataJson, fingerprint);
+                            onFailure, deviceId, dataJson, fingerprint, credentialDigest);
                     },
                     onFailure, deviceId);
             },

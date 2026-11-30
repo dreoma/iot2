@@ -8,8 +8,11 @@
 #include "services/api.h"
 #include "services/device_schema.h"
 #include "services/rule_engine.h"
+#include "services/RuleEvaluationService.h"
 
 #include "crypto/decoder.h"
+#include "crypto/bearer_token.h"
+#include <sodium.h>
 
 #include <drogon/drogon.h>
 
@@ -75,7 +78,7 @@ Json::Value telemetryJson(const Result &rows)
 }
 }  // namespace
 
-void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, const std::string &prefix) {
+void registerDeviceRoutes(std::shared_ptr<RuleEvaluationService> evaluations, const std::string &prefix) {
   auto repository = std::make_shared<DeviceRepository>(nullptr);
   auto telemetryRepository = std::make_shared<TelemetryRepository>(nullptr);
   app().registerBeginningAdvice([repository, telemetryRepository] {
@@ -96,18 +99,22 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
         }
         const bool notifications =
             body->get("notifications_enabled", true).asBool();
+        const auto token = auth::newToken();
         repository->create(
             (*body)["name"].asString(), notifications, auth::userId(request),
-            [callback](const Result &result) {
+            [callback, token](const Result &result) {
+              auto device = deviceToJson(result[0]);
+              device["device_token"] = token;
               auto response =
-                  HttpResponse::newHttpJsonResponse(deviceToJson(result[0]));
+                  HttpResponse::newHttpJsonResponse(device);
+              response->addHeader("Cache-Control", "no-store");
               response->setStatusCode(k201Created);
               callback(response);
             },
             [callback](const DrogonDbException &) {
               sendError(callback, k409Conflict, "user does not exist");
             }, body->get("api_protocol", "http-json").asString(),
-            body->get("telemetry_fields", Json::Value(Json::arrayValue)));
+            body->get("telemetry_fields", Json::Value(Json::arrayValue)), auth::digest(token));
       },
       {Post, "UserAuthFilter"});
 
@@ -205,6 +212,32 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
       },
       {Delete, "UserAuthFilter"});
 
+  app().registerHandler(
+      prefix + "/devices/{1}/credentials",
+      [repository](const HttpRequestPtr &request,
+                   std::function<void(const HttpResponsePtr &)> &&callback, long long deviceId) {
+        const bool revoke = request->method() == Delete;
+        const auto token = revoke ? std::string{} : auth::newToken();
+        repository->setCredential(deviceId, auth::userId(request),
+            revoke ? std::string{} : auth::digest(token),
+            [callback, token, revoke, deviceId](const Result &rows) {
+              if (rows.empty()) return sendError(callback, k404NotFound, "device not found");
+              if (revoke) {
+                auto response = HttpResponse::newHttpResponse();
+                response->setStatusCode(k204NoContent);
+                return callback(response);
+              }
+              Json::Value result;
+              result["device_id"] = Json::Int64(deviceId);
+              result["device_token"] = token;
+              auto response = HttpResponse::newHttpJsonResponse(result);
+              response->addHeader("Cache-Control", "no-store");
+              callback(response);
+            }, [callback](const DrogonDbException &) {
+              sendError(callback, k503ServiceUnavailable, "device credentials unavailable");
+            });
+      }, {Post, Delete, "UserAuthFilter"});
+
     app().registerHandler(
         prefix + "/devices/{1}/telemetry",
         [telemetryRepository, repository](const HttpRequestPtr &request,
@@ -295,7 +328,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
   app().registerHandler(
       (prefix.empty() ? "/telemetry/encrypted" : prefix + "/telemetry"),
       [telemetryRepository, repository,
-       notifications](const HttpRequestPtr &request,
+       evaluations](const HttpRequestPtr &request,
                       std::function<void(const HttpResponsePtr &)> &&callback) {
         if (request->getBody().size() > 2 * 1024 * 1024) {
           sendError(callback, k413RequestEntityTooLarge, "encrypted payload is too large");
@@ -323,15 +356,23 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
             return;
           }
           repository->findIngressConfig(telemetry["device_id"].asInt64(),
-            [callback, notifications, telemetryRepository, telemetry, fingerprint](const Result &configuration) {
+            [callback, evaluations, telemetryRepository, telemetry, fingerprint](const Result &configuration) {
               if (configuration.empty())
                 return sendError(callback, k404NotFound, "device with owner not found");
+              const auto &credential = configuration[0]["ingress_token_digest"];
+              if (!telemetry["device_token"].isString() ||
+                  !device_auth::validToken(telemetry["device_token"].asString()) || credential.isNull())
+                return sendError(callback, k401Unauthorized, "valid device credential required");
+              const auto digest = auth::digest(telemetry["device_token"].asString());
+              const auto expected = credential.as<std::string>();
+              if (expected.size() != digest.size() || sodium_memcmp(expected.data(), digest.data(), digest.size()) != 0)
+                return sendError(callback, k401Unauthorized, "invalid device credential");
               const auto fields = jsonFromDatabase(configuration[0]["telemetry_fields"].as<std::string>());
               const auto validation = device_schema::validate(fields, telemetry["data"]);
               if (!validation.empty()) return sendError(callback, k400BadRequest, validation);
               telemetryRepository->create(
               telemetry["device_id"].asInt64(), telemetry["data"], fingerprint,
-              [callback, notifications](const Result &result) {
+              [callback, evaluations](const Result &result) {
                 if (result.empty()) {
                   sendError(callback, k404NotFound,
                             "device with owner not found");
@@ -366,12 +407,13 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
                         ? Json::Value()
                         : Json::Value(
                               Json::Int64(row["telegram_id"].as<int64_t>()));
-                RuleEngine(notifications)
-                    .evaluate(stored, [saved, callback](bool ok,
+                const auto lease = row["evaluation_lease"].isNull() ? "" : row["evaluation_lease"].as<std::string>();
+                evaluations->evaluateNow(stored, lease, [saved, callback](bool ok,
                                                         int count) mutable {
                       // Телеметрия уже сохранена. Ошибка rules-db видна
                       // клиенту, но не маскируется под потерю измерения.
                       saved["rules_evaluated"] = ok;
+                      saved["rule_evaluation_pending"] = !ok;
                       saved["notifications_created"] = count;
                       if (!ok)
                         LOG_ERROR << "Rule evaluation failed for telemetry "
@@ -383,7 +425,7 @@ void registerDeviceRoutes(std::shared_ptr<NotificationService> notifications, co
               },
               [callback](const DrogonDbException &) {
                 sendError(callback, k503ServiceUnavailable, "telemetry storage unavailable");
-              });
+              }, digest);
             }, [callback](const DrogonDbException &) {
               sendError(callback, k503ServiceUnavailable, "device configuration unavailable");
             });

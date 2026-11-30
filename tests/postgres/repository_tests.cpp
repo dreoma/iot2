@@ -43,8 +43,30 @@ class TelemetryRepositoryTest : public testing::Test
         sql << migration.rdbuf();
         migration_ = sql.str();
         db_->execSqlSync(migration_);
+        auto migrationDb = drogon::orm::DbClient::newPgClient(connectionInfo_, 1);
+        migrationDb->setTimeout(5);
+        for (const auto name : {"device_credentials.sql", "telemetry_rule_jobs.sql"})
+        {
+            std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../iot-core/db" / name);
+            ASSERT_TRUE(file.is_open());
+            std::ostringstream content;
+            content << file.rdbuf();
+            const auto script = content.str();
+            bool dollarQuoted = false;
+            std::size_t begin = 0;
+            for (std::size_t i = 0; i < script.size(); ++i)
+            {
+                if (script.compare(i, 2, "$$") == 0) { dollarQuoted = !dollarQuoted; ++i; }
+                else if (script[i] == ';' && !dollarQuoted)
+                {
+                    migrationDb->execSqlSync(script.substr(begin, i - begin));
+                    begin = i + 1;
+                }
+            }
+        }
+        migrationDb->closeAll();
         db_->execSqlSync("INSERT INTO users VALUES(1,1,'one@example.com'),(2,2,'two@example.com')");
-        db_->execSqlSync("INSERT INTO devices VALUES(1,'sensor',true)");
+        db_->execSqlSync("INSERT INTO devices(id,name,notifications_enabled) VALUES(1,'sensor',true)");
         db_->execSqlSync("INSERT INTO user_devices VALUES(1,1)");
     }
 
@@ -105,6 +127,36 @@ TEST_F(TelemetryRepositoryTest, InsertsReadsRangesAndIsolatesPreviousOwner)
     EXPECT_TRUE(missing.empty());
 }
 
+TEST_F(TelemetryRepositoryTest, PersistsRuleSnapshotAtomicallyAndChecksCredentialAtCommit)
+{
+    TelemetryRepository repository(db_);
+    Json::Value data;
+    data["temperature"] = 23.5;
+    const std::string digest(64, 'a');
+    db_->execSqlSync("UPDATE devices SET ingress_token_digest=$1 WHERE id=1", digest);
+    auto saved = await([&](auto done, auto fail) {
+        repository.create(1, data, std::string(64, '1'), done, fail, digest);
+    });
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_FALSE(saved[0]["evaluation_lease"].isNull());
+    auto jobs = db_->execSqlSync("SELECT context,lease_token::text AS lease FROM telemetry_rule_jobs");
+    ASSERT_EQ(jobs.size(), 1u);
+    EXPECT_EQ(jobs[0]["lease"].as<std::string>(), saved[0]["evaluation_lease"].as<std::string>());
+    EXPECT_NE(jobs[0]["context"].as<std::string>().find("previous_data"), std::string::npos);
+    EXPECT_EQ(jobs[0]["context"].as<std::string>().find("device_token"), std::string::npos);
+    db_->execSqlSync("UPDATE devices SET ingress_token_digest=NULL WHERE id=1");
+    const auto rejected = await([&](auto done, auto fail) {
+        repository.create(1, data, std::string(64, '2'), done, fail, digest);
+    });
+    EXPECT_TRUE(rejected.empty());
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM device_telemetry")[0][0].as<int>(), 1);
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM telemetry_replay_receipts")[0][0].as<int>(), 1);
+    db_->execSqlSync("UPDATE devices SET notifications_enabled=false WHERE id=1");
+    saved = await([&](auto done, auto fail) { repository.create(1, data, done, fail); });
+    EXPECT_TRUE(saved[0]["evaluation_lease"].isNull());
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM telemetry_rule_jobs")[0][0].as<int>(), 1);
+}
+
 TEST_F(TelemetryRepositoryTest, ReplaySurvivesMigrationRepositoryRecreationRetentionAndOwnerChange)
 {
     Json::Value data;
@@ -149,6 +201,35 @@ TEST_F(TelemetryRepositoryTest, ReplaySurvivesMigrationRepositoryRecreationReten
     ASSERT_EQ(fresh.size(), 1u);
     EXPECT_FALSE(fresh[0]["replayed"].as<bool>());
     EXPECT_EQ(fresh[0]["user_id"].as<long long>(), 2);
+}
+
+TEST_F(TelemetryRepositoryTest, ConcurrentRotationRejectsPreviouslyCheckedCredential)
+{
+    const std::string oldDigest(64, 'a'), newDigest(64, 'b');
+    db_->execSqlSync("UPDATE devices SET ingress_token_digest=$1 WHERE id=1", oldDigest);
+    otherDb_ = drogon::orm::DbClient::newPgClient(connectionInfo_, 1);
+    otherDb_->setTimeout(5);
+    auto committed = std::make_shared<std::promise<bool>>();
+    auto commit = committed->get_future();
+    auto rotation = otherDb_->newTransaction([committed](bool ok) { committed->set_value(ok); });
+    rotation->execSqlSync("UPDATE devices SET ingress_token_digest=$1 WHERE id=1", newDigest);
+    TelemetryRepository repository(db_);
+    Json::Value data;
+    data["temperature"] = 23.5;
+    auto request = std::async(std::launch::async, [&] {
+        return await([&](auto done, auto fail) {
+            repository.create(1, data, std::string(64, '9'), done, fail, oldDigest);
+        });
+    });
+    EXPECT_EQ(request.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+    rotation.reset();
+    ASSERT_EQ(commit.wait_for(std::chrono::seconds(6)), std::future_status::ready);
+    ASSERT_TRUE(commit.get());
+    ASSERT_EQ(request.wait_for(std::chrono::seconds(6)), std::future_status::ready);
+    EXPECT_TRUE(request.get().empty());
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM device_telemetry")[0][0].as<int>(), 0);
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM telemetry_replay_receipts")[0][0].as<int>(), 0);
+    EXPECT_EQ(db_->execSqlSync("SELECT count(*) FROM telemetry_rule_jobs")[0][0].as<int>(), 0);
 }
 
 TEST_F(TelemetryRepositoryTest, MissingDeviceAndFailedInsertDoNotConsumeReceipt)

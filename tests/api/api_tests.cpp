@@ -3,6 +3,7 @@
 #include <regex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 #include <cstdlib>
 #include <stdexcept>
@@ -31,11 +32,42 @@ std::string activeToken;
 struct TestUser { long long id; std::string token; };
 std::vector<TestUser> testUsers;
 std::string baselineToken;
+std::unordered_map<long long, std::string> deviceTokens;
 
 HttpResponse rawCore(const std::string &method, const std::string &path,
                      const std::string &body = "", const std::string &token = "")
 {
-    return HttpClient::request(method, CORE_URL + path, body, CA_FILE, CORE_RESOLVE, token);
+    const auto response = HttpClient::request(method, CORE_URL + path, body, CA_FILE, CORE_RESOLVE, token);
+    const auto route = path.starts_with("/api/v1/") ? path.substr(7) : path;
+    const std::regex credentialsRoute(R"(/devices/([0-9]+)/credentials)");
+    std::smatch match;
+    if (method == "POST" &&
+        ((route == "/devices" && response.status == 201) ||
+         (std::regex_match(route, credentialsRoute) && response.status == 200)))
+    {
+        const auto created = Json::parse(response.body);
+        const auto id = created.at(route == "/devices" ? "id" : "device_id").get<long long>();
+        deviceTokens[id] = created.at("device_token").get<std::string>();
+    }
+    if (method == "DELETE" && response.status == 204 &&
+        std::regex_match(route, match, credentialsRoute))
+        deviceTokens.erase(std::stoll(match[1].str()));
+    return response;
+}
+
+std::string deviceTokenFor(const Json &body)
+{
+    if (!body.is_object() || !body.contains("device_id") || !body.at("device_id").is_number_integer())
+        return "";
+    const auto found = deviceTokens.find(body.at("device_id").get<long long>());
+    // A valid token shape lets an unknown device reach the 404 lookup branch.
+    return found == deviceTokens.end() ? std::string(64, 'a') : found->second;
+}
+
+HttpResponse adapterPost(const std::string &body)
+{
+    const auto parsed = Json::parse(body, nullptr, false);
+    return HttpClient::post(ADAPTER_URL + "/telemetry", body, "", "", deviceTokenFor(parsed));
 }
 
 HttpResponse registerUser(const std::string &body)
@@ -87,11 +119,23 @@ HttpResponse corePost(const std::string &path, const std::string &body)
     if (path != "/users" && !path.starts_with("/telemetry")) ensureSession();
     return rawCore("POST", path, body, activeToken);
 }
-std::string encryptForCore(const std::string &plaintext)
+std::string encryptRawForCore(const std::string &plaintext)
 {
     const char *key = std::getenv("TRAFFIC_KEY_HEX");
     if (!key) throw std::runtime_error("TRAFFIC_KEY_HEX environment variable is missing");
     return Encoder(key).encrypt(plaintext);
+}
+std::string encryptForCore(const std::string &plaintext)
+{
+    auto parsed = Json::parse(plaintext, nullptr, false);
+    if (parsed.is_object() && parsed.contains("device_id") &&
+        parsed.at("device_id").is_number_integer() && !parsed.contains("device_token"))
+    {
+        parsed["device_token"] = deviceTokenFor(parsed);
+        return encryptRawForCore(parsed.dump());
+    }
+    // Preserve malformed plaintext and explicitly supplied credentials in negative tests.
+    return encryptRawForCore(plaintext);
 }
 HttpResponse coreGet(const std::string &path)
 {
@@ -125,6 +169,279 @@ long long extractId(const std::string& body)
 }
 }
 
+// Device credentials are independent of the owner's management session.
+class DeviceCredentialsApiTest : public testing::TestWithParam<std::string>
+{
+protected:
+    std::string ownerToken;
+    std::vector<long long> deviceIds;
+    std::vector<std::string> issuedTokens;
+    Json createdDevice;
+
+    std::string devicePath() const
+    {
+        return GetParam() + "/devices/" + std::to_string(deviceIds.at(0));
+    }
+
+    Json telemetry() const
+    {
+        return Json{{"device_id", deviceIds.at(0)}, {"data", {{"temperature", 22.5}}}};
+    }
+
+    void SetUp() override
+    {
+        ensureSession();
+        ownerToken = activeToken;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto response = rawCore("POST", GetParam() + "/devices",
+                Json{{"name", "device-auth-" + std::to_string(i)}, {"notifications_enabled", false}}.dump(),
+                ownerToken);
+            ASSERT_EQ(response.status, 201) << response.body;
+            const auto device = Json::parse(response.body);
+            deviceIds.push_back(device.at("id").get<long long>());
+            issuedTokens.push_back(device.at("device_token").get<std::string>());
+            EXPECT_TRUE(std::regex_match(issuedTokens.back(), std::regex("[0-9a-f]{64}")));
+            if (i == 0) createdDevice = device;
+        }
+        EXPECT_NE(issuedTokens[0], issuedTokens[1]);
+    }
+
+    void TearDown() override
+    {
+        activeToken = ownerToken;
+        for (const auto id : deviceIds)
+        {
+            try
+            {
+                const auto response = rawCore("DELETE", GetParam() + "/devices/" + std::to_string(id),
+                                              "", ownerToken);
+                EXPECT_EQ(response.status, 204) << response.body;
+                deviceTokens.erase(id);
+            }
+            catch (const std::exception &error) { ADD_FAILURE() << error.what(); }
+        }
+    }
+
+    HttpResponse postCore(const Json &plaintext, bool injectToken = true) const
+    {
+        const auto encrypted = injectToken ? encryptForCore(plaintext.dump())
+                                           : encryptRawForCore(plaintext.dump());
+        return rawCore("POST", GetParam().empty() ? "/telemetry/encrypted" : GetParam() + "/telemetry",
+                       Json{{"payload", encrypted}}.dump());
+    }
+
+    void expectNoSecrets(const Json &value) const
+    {
+        if (value.is_object())
+            for (const auto &item : value.items())
+            {
+                EXPECT_EQ(item.key().find("token"), std::string::npos) << item.key();
+                EXPECT_EQ(item.key().find("hash"), std::string::npos) << item.key();
+                EXPECT_EQ(item.key().find("digest"), std::string::npos) << item.key();
+                expectNoSecrets(item.value());
+            }
+        else if (value.is_array())
+            for (const auto &item : value) expectNoSecrets(item);
+        else if (value.is_string())
+        {
+            const auto text = value.get<std::string>();
+            for (const auto &token : issuedTokens)
+                EXPECT_EQ(text.find(token), std::string::npos);
+            EXPECT_EQ(text.find(ownerToken), std::string::npos);
+        }
+    }
+
+    void expectPublicDevice(const Json &device, bool configured) const
+    {
+        ASSERT_TRUE(device.is_object());
+        ASSERT_TRUE(device.contains("credentials_configured"));
+        ASSERT_TRUE(device.at("credentials_configured").is_boolean());
+        EXPECT_EQ(device.at("credentials_configured"), configured);
+        expectNoSecrets(device);
+    }
+
+    void expectPublicViews(bool configured) const
+    {
+        const auto fetched = coreGet(devicePath());
+        ASSERT_EQ(fetched.status, 200) << fetched.body;
+        expectPublicDevice(Json::parse(fetched.body), configured);
+        const auto updated = corePut(devicePath(),
+            R"({"name":"device-auth-updated","notifications_enabled":false})");
+        ASSERT_EQ(updated.status, 200) << updated.body;
+        expectPublicDevice(Json::parse(updated.body), configured);
+        const auto listed = coreGet(GetParam() + "/devices");
+        ASSERT_EQ(listed.status, 200) << listed.body;
+        const auto result = Json::parse(listed.body);
+        const auto &rows = GetParam().empty() ? result : result.at("data");
+        ASSERT_TRUE(rows.is_array());
+        expectNoSecrets(result);
+        bool found = false;
+        for (const auto &device : rows)
+        {
+            ASSERT_TRUE(device.at("credentials_configured").is_boolean());
+            if (device.at("id") == deviceIds.at(0))
+            {
+                found = true;
+                expectPublicDevice(device, configured);
+            }
+        }
+        EXPECT_TRUE(found);
+    }
+
+    void expectIngressAccepted() const
+    {
+        const auto adapter = adapterPost(telemetry().dump());
+        EXPECT_EQ(adapter.status, 201) << adapter.body;
+        const auto core = postCore(telemetry());
+        EXPECT_EQ(core.status, 201) << core.body;
+        if (adapter.status == 201) expectNoSecrets(Json::parse(adapter.body));
+        if (core.status == 201) expectNoSecrets(Json::parse(core.body));
+    }
+
+    void expectTokenRejected(const std::string &token) const
+    {
+        const auto adapter = HttpClient::post(ADAPTER_URL + "/telemetry", telemetry().dump(), "", "", token);
+        EXPECT_EQ(adapter.status, 401) << adapter.body;
+        auto plaintext = telemetry();
+        plaintext["device_token"] = token;
+        const auto core = postCore(plaintext);
+        EXPECT_EQ(core.status, 401) << core.body;
+    }
+};
+
+TEST_P(DeviceCredentialsApiTest, ReturnsOneTimeTokenWithUsualDeviceJson)
+{
+    auto publicFields = createdDevice;
+    ASSERT_EQ(publicFields.erase("device_token"), 1);
+    EXPECT_EQ(publicFields.at("id"), deviceIds[0]);
+    EXPECT_EQ(publicFields.at("name"), "device-auth-0");
+    EXPECT_TRUE(publicFields.at("user_id").is_number_integer());
+    EXPECT_EQ(publicFields.at("notifications_enabled"), false);
+    EXPECT_EQ(publicFields.at("api_protocol"), "http-json");
+    EXPECT_TRUE(publicFields.at("telemetry_fields").is_array());
+    EXPECT_TRUE(publicFields.at("telemetry").is_array());
+    expectPublicDevice(publicFields, true);
+    EXPECT_EQ(deviceTokens.at(deviceIds[0]), issuedTokens[0]);
+    expectPublicViews(true);
+    expectIngressAccepted();
+}
+
+TEST_P(DeviceCredentialsApiTest, RejectsMissingWrongAndOtherDeviceTokens)
+{
+    const auto missingAdapter = HttpClient::post(ADAPTER_URL + "/telemetry", telemetry().dump());
+    EXPECT_EQ(missingAdapter.status, 401) << missingAdapter.body;
+    // Bypass automatic injection to send an actually absent plaintext field.
+    const auto missingCore = postCore(telemetry(), false);
+    EXPECT_EQ(missingCore.status, 401) << missingCore.body;
+    auto wrongToken = issuedTokens[0];
+    wrongToken[0] = wrongToken[0] == 'a' ? 'b' : 'a';
+    for (const auto &token : {std::string(), wrongToken, issuedTokens[1], ownerToken,
+                              std::string(63, 'a'), std::string(65, 'a'), std::string(64, 'A')})
+        expectTokenRejected(token);
+    const auto listed = coreGet(devicePath() + "/telemetry");
+    ASSERT_EQ(listed.status, 200) << listed.body;
+    EXPECT_TRUE(Json::parse(listed.body).empty());
+    expectIngressAccepted();
+}
+
+TEST_P(DeviceCredentialsApiTest, RotatesRevokesAndReissuesCredentials)
+{
+    expectIngressAccepted();
+    const auto credentialsPath = devicePath() + "/credentials";
+    const auto rotated = rawCore("POST", credentialsPath, "{}", ownerToken);
+    ASSERT_EQ(rotated.status, 200) << rotated.body;
+    const auto rotation = Json::parse(rotated.body);
+    EXPECT_EQ(rotation.size(), 2);
+    EXPECT_EQ(rotation.at("device_id"), deviceIds[0]);
+    const auto newToken = rotation.at("device_token").get<std::string>();
+    EXPECT_TRUE(std::regex_match(newToken, std::regex("[0-9a-f]{64}")));
+    EXPECT_NE(newToken, issuedTokens[0]);
+    issuedTokens.push_back(newToken);
+    EXPECT_EQ(deviceTokens.at(deviceIds[0]), newToken);
+    expectTokenRejected(issuedTokens[0]);
+    expectIngressAccepted();
+    expectPublicViews(true);
+
+    const auto revoked = rawCore("DELETE", credentialsPath, "", ownerToken);
+    ASSERT_EQ(revoked.status, 204) << revoked.body;
+    EXPECT_TRUE(revoked.body.empty());
+    EXPECT_EQ(deviceTokens.count(deviceIds[0]), 0);
+    expectTokenRejected(newToken);
+    expectTokenRejected(issuedTokens[0]);
+    expectPublicViews(false);
+
+    const auto reissued = rawCore("POST", credentialsPath, "{}", ownerToken);
+    ASSERT_EQ(reissued.status, 200) << reissued.body;
+    const auto reissue = Json::parse(reissued.body);
+    EXPECT_EQ(reissue.size(), 2);
+    EXPECT_EQ(reissue.at("device_id"), deviceIds[0]);
+    const auto reissuedToken = reissue.at("device_token").get<std::string>();
+    EXPECT_TRUE(std::regex_match(reissuedToken, std::regex("[0-9a-f]{64}")));
+    EXPECT_NE(reissuedToken, newToken);
+    EXPECT_NE(reissuedToken, issuedTokens[0]);
+    issuedTokens.push_back(reissuedToken);
+    EXPECT_EQ(deviceTokens.at(deviceIds[0]), reissuedToken);
+    expectIngressAccepted();
+    expectTokenRejected(newToken);
+    expectTokenRejected(issuedTokens[0]);
+    expectPublicViews(true);
+}
+
+TEST_P(DeviceCredentialsApiTest, RequiresOwnerSessionAndHidesForeignCredentials)
+{
+    const auto credentialsPath = devicePath() + "/credentials";
+    for (const std::string method : {"POST", "DELETE"})
+    {
+        for (const auto &token : {std::string(), issuedTokens[0]})
+        {
+            const auto denied = rawCore(method, credentialsPath, "", token);
+            EXPECT_EQ(denied.status, 401) << method << ": " << denied.body;
+        }
+        const auto unknown = rawCore(method, GetParam() + "/devices/9223372036854775807/credentials",
+                                     "", ownerToken);
+        EXPECT_EQ(unknown.status, 404) << method << ": " << unknown.body;
+    }
+    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto other = registerUser(Json{{"mail", "foreign-device-auth-" + std::to_string(stamp) + "@example.com"},
+                                         {"telegram_id", stamp}}.dump());
+    ASSERT_EQ(other.status, 201) << other.body;
+    const auto foreignToken = activeToken;
+    activeToken = ownerToken;
+    for (const std::string method : {"POST", "DELETE"})
+    {
+        const auto foreign = rawCore(method, credentialsPath, "", foreignToken);
+        EXPECT_EQ(foreign.status, 404) << method << ": " << foreign.body;
+    }
+    EXPECT_EQ(deviceTokens.at(deviceIds[0]), issuedTokens[0]);
+    expectIngressAccepted();
+    expectPublicViews(true);
+    EXPECT_EQ(rawCore("DELETE", "/users/" + std::to_string(extractId(other.body)), "", foreignToken).status, 204);
+}
+
+TEST_P(DeviceCredentialsApiTest, ValidatesMalformedJsonBeforeDeviceAuthentication)
+{
+    const auto truncated = "{\"device_id\":" + std::to_string(deviceIds[0]) + ",\"data\":";
+    for (const auto &plaintext : {std::string("not json"), std::string("{"), truncated})
+    {
+        for (const auto &token : {std::string(), std::string(64, 'a')})
+        {
+            const auto adapter = HttpClient::post(ADAPTER_URL + "/telemetry", plaintext, "", "", token);
+            EXPECT_EQ(adapter.status, 400) << adapter.body;
+        }
+        const auto path = GetParam().empty() ? "/telemetry/encrypted" : GetParam() + "/telemetry";
+        const auto envelope = rawCore("POST", path, plaintext);
+        EXPECT_EQ(envelope.status, 400) << envelope.body;
+        const auto decrypted = rawCore("POST", path,
+            Json{{"payload", encryptForCore(plaintext)}}.dump());
+        EXPECT_EQ(decrypted.status, 400) << decrypted.body;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(ApiPrefixes, DeviceCredentialsApiTest,
+                        testing::Values(std::string(""), std::string("/api/v1")));
+
 // Проверяем защищённые запросы телеметрии с обоими префиксами API.
 
 TEST(TelemetryQueryApiTest, RequiresSession)
@@ -152,7 +469,9 @@ TEST(TelemetryQueryApiTest, RejectsMalformedPaginationAndDates)
                 EXPECT_EQ(response.status, 400) << path << "?" << query << ": " << response.body;
             }
             if (suffix == "/telemetry/temperature")
+            {
                 EXPECT_EQ(coreGet(path + "?offset=1").status, 400);
+            }
         }
 }
 
@@ -237,7 +556,7 @@ TEST(TelemetryQueryApiTest, ReadsStoredMeasurementsWithRangeAndOffset)
             EXPECT_EQ(bucket.at("device_id"), cleanup.device);
             const auto count = bucket.at("sample_count").get<long long>();
             samples += count;
-            temperatureSum += bucket.at("temperature_avg").get<double>() * count;
+            temperatureSum += bucket.at("temperature_avg").get<double>() * static_cast<double>(count);
             EXPECT_GE(bucket.at("temperature_min").get<double>(), 20);
             EXPECT_LE(bucket.at("temperature_max").get<double>(), 25);
         }
@@ -253,12 +572,17 @@ TEST(TelemetryQueryApiTest, ReadsStoredMeasurementsWithRangeAndOffset)
 
 TEST(AdapterApiTest, RejectsTelemetryWithoutDeviceId)
 {
-    const auto response = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        R"({"data":{"temperature":22.5}})"
+    const auto response = adapterPost(R"({"data":{"temperature":22.5}})"
     );
 
     EXPECT_EQ(response.status, 400);
+}
+
+TEST(AdapterApiTest, ReturnsNotFoundForUnknownDeviceWithValidTokenShape)
+{
+    const auto response = adapterPost(
+        R"({"device_id":9223372036854775807,"data":{"temperature":22.5}})");
+    EXPECT_EQ(response.status, 404) << response.body;
 }
 
 // Проверяем Core: Devices.
@@ -596,9 +920,7 @@ TEST(RuleApiTest, RejectsUpdateWithNonPositiveRuleId)
 
 TEST(AdapterApiTest, RejectsTelemetryWithoutData)
 {
-    const auto response = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        R"({"device_id":1})"
+    const auto response = adapterPost(R"({"device_id":1})"
     );
 
     EXPECT_EQ(response.status, 400);
@@ -606,9 +928,7 @@ TEST(AdapterApiTest, RejectsTelemetryWithoutData)
 
 TEST(AdapterApiTest, RejectsTelemetryWithStringDeviceId)
 {
-    const auto response = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        R"({"device_id":"1","data":{"temperature":22.5}})"
+    const auto response = adapterPost(R"({"device_id":"1","data":{"temperature":22.5}})"
     );
 
     EXPECT_EQ(response.status, 400);
@@ -616,9 +936,7 @@ TEST(AdapterApiTest, RejectsTelemetryWithStringDeviceId)
 
 TEST(AdapterApiTest, RejectsTelemetryWhenDataIsNotObject)
 {
-    const auto response = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        R"({"device_id":1,"data":[22.5]})"
+    const auto response = adapterPost(R"({"device_id":1,"data":[22.5]})"
     );
 
     EXPECT_EQ(response.status, 400);
@@ -673,9 +991,7 @@ TEST(AdapterApiTest, ForwardsTelemetryToCore)
         std::to_string(deviceId) +
         R"(,"data":{"temperature":22.5}})";
 
-    const auto telemetryResponse = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        telemetryBody
+    const auto telemetryResponse = adapterPost(telemetryBody
     );
 
     EXPECT_GE(telemetryResponse.status, 200);
@@ -968,9 +1284,7 @@ TEST(IntegrationApiTest, TelemetryTriggersRuleNotification)
         R"({"device_id":)" + std::to_string(deviceId) +
         R"(,"data":{"temperature":35}})";
 
-    const auto telemetryResponse = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        telemetryBody
+    const auto telemetryResponse = adapterPost(telemetryBody
     );
 
     EXPECT_GE(telemetryResponse.status, 200);
@@ -1207,9 +1521,7 @@ TEST(IntegrationApiTest, SupportsAllRuleOperators)
         R"({"device_id":)" + std::to_string(deviceId) +
         R"(,"data":)" + makeData(false) + "}";
 
-    const auto firstResponse = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        firstTelemetry
+    const auto firstResponse = adapterPost(firstTelemetry
     );
 
     ASSERT_GE(firstResponse.status, 200);
@@ -1245,9 +1557,7 @@ TEST(IntegrationApiTest, SupportsAllRuleOperators)
         R"({"device_id":)" + std::to_string(deviceId) +
         R"(,"data":)" + makeData(true) + "}";
 
-    const auto secondResponse = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        secondTelemetry
+    const auto secondResponse = adapterPost(secondTelemetry
     );
 
     ASSERT_GE(secondResponse.status, 200);
@@ -1405,9 +1715,7 @@ TEST(IntegrationApiTest, DoesNotNotifyForUnmatchedOrDisabledRules)
         R"({"device_id":)" + std::to_string(deviceId) +
         R"(,"data":{"temperature":25,"humidity":50}})";
 
-    const auto telemetryResponse = HttpClient::post(
-        ADAPTER_URL + "/telemetry",
-        telemetryBody
+    const auto telemetryResponse = adapterPost(telemetryBody
     );
 
     ASSERT_GE(telemetryResponse.status, 200);
@@ -1792,8 +2100,7 @@ TEST(VersionedApiTest, PaginatesDevicesWithoutLosingTelemetry)
         ASSERT_EQ(created.status, 201) << created.body;
         ids.push_back(Json::parse(created.body).at("id"));
     }
-    const auto sent = HttpClient::post(ADAPTER_URL + "/telemetry",
-        Json{{"device_id", ids[1]}, {"data", {{"temperature", 23.5}}}}.dump());
+    const auto sent = adapterPost(Json{{"device_id", ids[1]}, {"data", {{"temperature", 23.5}}}}.dump());
     ASSERT_EQ(sent.status, 201) << sent.body;
     const auto first = coreGet("/api/v1/devices?page=1&limit=1");
     const auto second = coreGet("/api/v1/devices?page=2&limit=1");
@@ -1819,7 +2126,9 @@ TEST(VersionedApiTest, ValidatesPaginationWithoutServerErrors)
         const auto response = coreGet(std::string("/api/v1/devices?") + query);
         EXPECT_EQ(response.status, 400) << query << ": " << response.body;
         if (response.status == 400)
+        {
             EXPECT_EQ(Json::parse(response.body).at("error").at("code"), "VALIDATION_ERROR");
+        }
     }
 }
 
@@ -1902,7 +2211,7 @@ TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
     const auto path = "/devices/" + std::to_string(id);
     for (const auto &data : {Json{{"temperature", "hot"}}, Json{{"active", true}}, Json{{"temperature", 20}, {"other", 1}}, Json{{"temperature", 20}, {"active", 1}}})
     {
-        const auto response = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", data}}.dump());
+        const auto response = adapterPost(Json{{"device_id", id}, {"data", data}}.dump());
         EXPECT_EQ(response.status, 400) << response.body;
     }
     EXPECT_TRUE(Json::parse(coreGet(path).body).at("telemetry").empty());
@@ -1910,7 +2219,7 @@ TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
     ASSERT_EQ(rule.status, 201) << rule.body;
     for (const int temperature : {20, 35})
     {
-        const auto saved = HttpClient::post(ADAPTER_URL + "/telemetry", Json{{"device_id", id}, {"data", {{"temperature", temperature}}}}.dump());
+        const auto saved = adapterPost(Json{{"device_id", id}, {"data", {{"temperature", temperature}}}}.dump());
         ASSERT_EQ(saved.status, 201) << saved.body;
         EXPECT_EQ(Json::parse(saved.body).at("notifications_created"), temperature == 35 ? 1 : 0);
     }
@@ -1920,8 +2229,7 @@ TEST(DeviceConfigurationTest, ValidatesIncomingTelemetryAndSupportsRules)
 
 TEST(RequestLimitsApiTest, RejectsOversizedRequests)
 {
-    const auto adapter = HttpClient::post(ADAPTER_URL + "/telemetry",
-        Json{{"device_id", 0}, {"data", {{"padding", std::string(1024 * 1024, 'x')}}}}.dump());
+    const auto adapter = adapterPost(Json{{"device_id", 0}, {"data", {{"padding", std::string(1024 * 1024, 'x')}}}}.dump());
     EXPECT_EQ(adapter.status, 413);
     const auto encrypted = Json{{"payload", std::string(2 * 1024 * 1024, 'A')}}.dump();
     for (const auto *path : {"/telemetry/encrypted", "/api/v1/telemetry"})
@@ -1942,7 +2250,7 @@ TEST(RequestLimitsApiTest, ForwardsNearLimitMeasurementThroughTls)
     const auto body = Json{{"device_id", deviceId},
         {"data", {{"temperature", 23.5}, {"padding", std::string(1024 * 1024 - 4096, 'x')}}}}.dump();
     ASSERT_LT(body.size(), 1024u * 1024u);
-    const auto response = HttpClient::post(ADAPTER_URL + "/telemetry", body);
+    const auto response = adapterPost(body);
     EXPECT_EQ(response.status, 201);  // Do not dump the 1 MiB body on failure.
     EXPECT_EQ(coreDelete("/devices/" + std::to_string(deviceId)).status, 204);
     EXPECT_EQ(coreDelete("/users/" + std::to_string(userId)).status, 204);

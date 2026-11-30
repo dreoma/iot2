@@ -46,6 +46,8 @@ services:
       - ./iot-core/db/telegram_registration.sql:/migrations/telegram_registration.sql:ro
       - ./iot-core/db/timescaledb.sql:/migrations/timescaledb.sql:ro
       - ./iot-core/db/device_configuration.sql:/migrations/device_configuration.sql:ro
+      - ./iot-core/db/device_credentials.sql:/migrations/device_credentials.sql:ro
+      - ./iot-core/db/telemetry_rule_jobs.sql:/migrations/telemetry_rule_jobs.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -54,6 +56,8 @@ services:
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/user_auth.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telegram_registration.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/device_configuration.sql
+        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/device_credentials.sql
+        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_rule_jobs.sql
         PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/timescaledb.sql
         PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_context.sql
         PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_delivery.sql

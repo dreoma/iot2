@@ -3,6 +3,8 @@
 
 import argparse
 import json
+import os
+import re
 import urllib.error
 import urllib.request
 
@@ -18,6 +20,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.device_id <= 0:
         parser.error("--device-id must be positive")
+    device_token = os.environ.get("IOT_DEVICE_TOKEN", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", device_token):
+        parser.error("IOT_DEVICE_TOKEN must be set to a 64-character lowercase hex device token")
 
     with serial.Serial(args.port, args.baud, timeout=2) as port:
         while True:
@@ -36,7 +41,10 @@ def main() -> None:
                     {"device_id": args.device_id, "data": data}, allow_nan=False
                 ).encode("utf-8")
                 request = urllib.request.Request(
-                    args.url, data=body, headers={"Content-Type": "application/json"}
+                    args.url, data=body, headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {device_token}",
+                    }
                 )
                 with urllib.request.urlopen(request, timeout=10) as response:
                     response.read()

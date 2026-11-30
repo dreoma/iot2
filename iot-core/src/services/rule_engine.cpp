@@ -46,10 +46,11 @@ void RuleEngine::evaluate(const Json::Value &stored, Done done) const
         done(true, 0);
         return;
     }
-    RuleRepository repository;
+    RuleRepository repository(rulesDb_);
     auto notifications = notifications_;
+    auto rulesDb = rulesDb_;
     repository.active(stored["device_id"].asInt64(), stored["user_id"].asInt64(),
-        [stored, done, notifications](const Result &rules) {
+        [stored, done, notifications, rulesDb](const Result &rules) {
             Json::Value pending(Json::arrayValue);
             for (const auto &row : rules)
             {
@@ -80,7 +81,7 @@ void RuleEngine::evaluate(const Json::Value &stored, Done done) const
                 pending.append(notification);
             }
             if (pending.empty()) { done(true, 0); return; }
-            RuleRepository().enqueue(pending,
+            RuleRepository(rulesDb).enqueue(pending,
                 [done, notifications](const Result &rows) {
                     // History and channel jobs are committed together. The worker
                     // also polls after a restart, so this wakeup is only a shortcut.

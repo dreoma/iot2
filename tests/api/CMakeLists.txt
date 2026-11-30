@@ -46,6 +46,7 @@ set_tests_properties(api_tests PROPERTIES
 )
 
 add_executable(unit_tests
+    device_token_tests.cpp
     crypto_tests.cpp
     telemetry_query_tests.cpp
     notification_tests.cpp

@@ -31,6 +31,7 @@ inline Json::Value deviceToJson(const drogon::orm::Row &row)
     device["name"] = row["name"].as<std::string>();
     device["user_id"] = Json::Int64(row["user_id"].as<long long>());
     device["notifications_enabled"] = row["notifications_enabled"].as<bool>();
+    device["credentials_configured"] = row["credentials_configured"].as<bool>();
     device["api_protocol"] = row["api_protocol"].as<std::string>();
     device["telemetry_fields"] = deviceTelemetryFromDatabase(row["telemetry_fields"].as<std::string>());
     device["telemetry"] = deviceTelemetryFromDatabase(row["telemetry"].as<std::string>());
