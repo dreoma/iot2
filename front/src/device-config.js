@@ -1,6 +1,6 @@
 export const protocols = [
-  { id: 'http-json', label: 'HTTP / JSON', detail: 'Через HTTP-адаптер · порт 8081', path: '/telemetry' },
-  { id: 'https-encrypted', label: 'HTTPS / AES-GCM', detail: 'Напрямую в Core · порт 8443', path: '/api/v1/telemetry' },
+  { id: 'http-json', label: 'HTTPS / JSON', detail: 'Через адаптер с токеном устройства', path: '/ingest/telemetry' },
+  { id: 'https-encrypted', label: 'HTTPS / AES-GCM', detail: 'Зашифрованный пакет напрямую в Core', path: '/api/v1/telemetry' },
 ]
 export const fieldTypes = [
   { id: 'number', label: 'Число' }, { id: 'string', label: 'Строка' },
@@ -28,10 +28,8 @@ export function ownsDevice(device, profile) {
 }
 export function connectionFor(device) {
   const protocol = protocolFor(device)
-  const url = new URL(window.location.origin)
-  url.protocol = protocol.id === 'http-json' ? 'http:' : 'https:'
-  url.port = protocol.id === 'http-json' ? '8081' : '8443'
-  url.pathname = protocol.path
+  const origin = import.meta.env.DEV ? 'https://localhost:8443' : window.location.origin
+  const url = new URL(protocol.path, origin)
   const body = protocol.id === 'http-json'
     ? { device_id: device.id, data: sampleData(device.telemetry_fields) }
     : { payload: '<AES-256-GCM: base64>' }

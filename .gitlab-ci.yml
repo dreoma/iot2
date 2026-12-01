@@ -40,6 +40,28 @@ postgres-tests:
     - ctest --test-dir build/rule-evaluation-tests --output-on-failure
   # Mailpit delivery test is skipped unless its two localhost URLs are supplied.
 
+timescaledb-tests:
+  stage: test
+  image:
+    name: postgres:16-alpine
+    entrypoint: [""]
+  services:
+    - name: timescale/timescaledb:2.32.1-pg16
+      alias: timescale
+      command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
+  variables:
+    POSTGRES_DB: iot_test
+    POSTGRES_USER: iot_test
+    POSTGRES_PASSWORD: ci-isolated-test-only
+    PGHOST: timescale
+    PGDATABASE: iot_test
+    PGUSER: iot_test
+    PGPASSWORD: ci-isolated-test-only
+    PGCONNECT_TIMEOUT: "5"
+  script:
+    - for attempt in $(seq 1 30); do pg_isready && break; sleep 1; done
+    - psql -v ON_ERROR_STOP=1 -f tests/postgres/timescale_migration.sql
+
 nginx-tests:
   stage: test
   image: ubuntu:24.04
@@ -64,3 +86,4 @@ build-services:
   script:
     - docker build -f iot-core/Dockerfile -t iot-core:ci .
     - docker build -f http-adapter/Dockerfile -t http-adapter:ci .
+    - docker build -t iot-frontend:ci front

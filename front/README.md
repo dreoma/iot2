@@ -32,12 +32,9 @@ docker compose up -d --build --force-recreate core-tls
 
 ## Доступ из одной сети Wi-Fi
 
-По умолчанию порты опубликованы только на `127.0.0.1`. Для доступа из LAN
-настройте отдельный HTTPS reverse proxy или зашифрованный VPN по
-[LOCAL_SETUP.md](../LOCAL_SETUP.md#4-подготовить-https-сертификаты). Не меняйте
-общий `IOT_BIND_ADDRESS` на LAN-IP или `0.0.0.0`: это откроет и HTTP-адаптер
-8081, передающий device bearer открытым текстом. Обычная LAN/Wi-Fi его не защищает.
-Для HTTPS-прокси добавьте адрес Wi-Fi в сертификат, сохранив текущий CA:
+По умолчанию Nginx опубликован на `127.0.0.1`. Для доступа из LAN укажите
+IP хоста в `IOT_BIND_ADDRESS` и добавьте его в сертификат, сохранив текущий CA.
+HTTP-адаптер на порту 8081 остаётся на loopback.
 
 ```sh
 # Из корня проекта; en0 — Wi-Fi на этом Mac.
@@ -45,6 +42,9 @@ LAN_IP="$(ipconfig getifaddr en0)" sh scripts/generate-certs.sh --renew-server
 docker compose up -d --no-deps --no-build --force-recreate core-tls
 ipconfig getifaddr en0
 ```
+
+На другом устройстве доверьте `certs/ca.crt` и откройте
+`https://<IP>:8443/app/`. [Настройка TLS](../LOCAL_SETUP.md#4-подготовить-https-сертификаты).
 
 После настройки прокси на другом устройстве откройте его HTTPS-адрес `/app/`.
 Для HTTPS установите `certs/ca.crt` как доверенный локальный CA на этом устройстве.
@@ -140,6 +140,4 @@ Core отклоняет повтор уже принятого GCM-пакета 
 Для проверки с отдельным backend можно задать `IOT_DEV_CORE_URL` перед
 `npm run dev --prefix front`; по умолчанию используется HTTPS API на порту 8443.
 
-Текущий результат: прошли 68 сквозных API-проверок в нативном окружении.
-Docker-развёртывание и TimescaleDB не проверены; этот результат не подтверждает
-полную готовность развёртывания.
+Результаты проверок приведены в [контрольной точке разработки](../DEVELOPMENT_STATUS.md).

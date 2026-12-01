@@ -8,6 +8,7 @@
 #include "services/auth.h"
 #include "repositories/user_repository.h"
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <string_view>
 
@@ -56,7 +57,34 @@ int main(int argc, char **argv)
     // Один сервис с обоими каналами — без дублирования бота из исходного main.cc.
     auto notifications = std::make_shared<NotificationService>(std::move(notifiers));
     auto evaluations = std::make_shared<RuleEvaluationService>(notifications);
-    drogon::app().loadConfigFile(env("IOT_CONFIG_FILE", "config.json"));
+    const auto configFile = env("IOT_CONFIG_FILE", "config.json");
+    const auto coreDbPassword = std::getenv("IOT_CORE_DB_PASSWORD");
+    const auto rulesDbPassword = std::getenv("IOT_RULES_DB_PASSWORD");
+    if (coreDbPassword || rulesDbPassword)
+    {
+        std::ifstream input(configFile);
+        Json::Value config;
+        Json::CharReaderBuilder reader;
+        if (!input || !Json::parseFromStream(reader, input, &config, nullptr) ||
+            !config.isObject() || !config["db_clients"].isArray())
+        {
+            std::cerr << "Cannot load database clients from IOT_CONFIG_FILE\n";
+            return 1;
+        }
+        for (auto &client : config["db_clients"])
+        {
+            const auto name = client["name"].asString();
+            if (name == "postgres" && coreDbPassword)
+                client["passwd"] = coreDbPassword;
+            if (name == "rules" && rulesDbPassword)
+                client["passwd"] = rulesDbPassword;
+        }
+        drogon::app().loadConfigJson(std::move(config));
+    }
+    else
+    {
+        drogon::app().loadConfigFile(configFile);
+    }
     drogon::app().registerBeginningAdvice([notifications, evaluations] {
         evaluations->start(drogon::app().getDbClient("postgres"), drogon::app().getDbClient("rules"));
         notifications->startPersistentDelivery(drogon::app().getDbClient("rules"),

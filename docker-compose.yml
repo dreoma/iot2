@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: iot_core
       POSTGRES_USER: iot_user
-      POSTGRES_PASSWORD: iot_password
+      POSTGRES_PASSWORD: ${IOT_CORE_DB_PASSWORD:-iot_password}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U iot_user -d iot_core"]
       interval: 2s
@@ -20,7 +20,7 @@ services:
     environment:
       POSTGRES_DB: iot_rules
       POSTGRES_USER: rules_user
-      POSTGRES_PASSWORD: rules_password
+      POSTGRES_PASSWORD: ${IOT_RULES_DB_PASSWORD:-rules_password}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rules_user -d iot_rules"]
       interval: 2s
@@ -32,6 +32,9 @@ services:
 
   db-migrate:
     image: postgres:16-alpine
+    environment:
+      IOT_CORE_DB_PASSWORD: ${IOT_CORE_DB_PASSWORD:-iot_password}
+      IOT_RULES_DB_PASSWORD: ${IOT_RULES_DB_PASSWORD:-rules_password}
     depends_on:
       db:
         condition: service_healthy
@@ -51,16 +54,15 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_context.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_replay.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/user_auth.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telegram_registration.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/device_configuration.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/device_credentials.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/telemetry_rule_jobs.sql
-        PGPASSWORD=iot_password psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 -f /migrations/timescaledb.sql
-        PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_context.sql
-        PGPASSWORD=rules_password psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 -f /migrations/notification_delivery.sql
+        export PGPASSWORD="$$IOT_CORE_DB_PASSWORD"
+        psql -h db -U iot_user -d iot_core -v ON_ERROR_STOP=1 \
+          -f /migrations/telemetry_context.sql -f /migrations/telemetry_replay.sql \
+          -f /migrations/user_auth.sql -f /migrations/telegram_registration.sql \
+          -f /migrations/device_configuration.sql -f /migrations/device_credentials.sql \
+          -f /migrations/telemetry_rule_jobs.sql -f /migrations/timescaledb.sql
+        export PGPASSWORD="$$IOT_RULES_DB_PASSWORD"
+        psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 \
+          -f /migrations/notification_context.sql -f /migrations/notification_delivery.sql
 
   iot-core:
     build:
@@ -78,6 +80,8 @@ services:
     env_file: .env
     environment:
       TRAFFIC_KEY_HEX: ${TRAFFIC_KEY_HEX}
+      IOT_CORE_DB_PASSWORD: ${IOT_CORE_DB_PASSWORD:-iot_password}
+      IOT_RULES_DB_PASSWORD: ${IOT_RULES_DB_PASSWORD:-rules_password}
       IOT_SMTP_URL: ${IOT_SMTP_URL-smtp://mailpit:1025}
       IOT_SMTP_FROM: ${IOT_SMTP_FROM:-iot@example.com}
     healthcheck:
@@ -117,7 +121,7 @@ services:
     volumes:
       - ./certs/ca.crt:/certs/ca.crt:ro
     ports:
-      - "${IOT_BIND_ADDRESS:-127.0.0.1}:8081:8081"
+      - "127.0.0.1:8081:8081"
     healthcheck:
       test: ["CMD-SHELL", "test \"$$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8081/telemetry)\" = 400"]
       interval: 5s

@@ -87,9 +87,10 @@ curl --noproxy '*' --cacert certs/ca.crt --resolve core-tls:8443:127.0.0.1 \
 сохраняться. Проверяются только правила текущего владельца устройства.
 
 Ответ на запись телеметрии содержит `rules_evaluated`, `rule_evaluation_pending`
-и `notifications_created`. При недоступной rules-db измерение сохраняется,
-`rules_evaluated:false` и `rule_evaluation_pending:true` сообщают об отложенной проверке,
-а не о потере измерения. Не отправляйте такое измерение заново как новый JSON.
+и `notifications_created`. Если проверка правил занимает больше двух секунд
+после фиксации измерения или база правил недоступна, ответ `201` содержит
+`rules_evaluated:false` и `rule_evaluation_pending:true`. Проверка продолжится
+по сохранённому заданию. Не отправляйте такое измерение заново как новый JSON.
 
 Миграция [telemetry_rule_jobs.sql](db/telemetry_rule_jobs.sql) создаёт очередь
 в основной БД. Измерение и снимок `data`/`previous_data`/владельца сохраняются одной

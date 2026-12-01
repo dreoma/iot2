@@ -19,10 +19,12 @@ records of another. EXPLAIN (ANALYZE, BUFFERS) for the exact predecessor query s
 | Backward primary-key scan | 250,000 | 3,045 hits | 17.791 ms |
 | telemetry_owner_idx scan | 0 | 4 hits + 3 reads | 0.066 ms |
 
-These are one native run's measurements, not guaranteed timings or a TimescaleDB
-plan. The index is justified by the hot-path access pattern and scan reduction.
-The migration may block while building it; existing-volume deployment still needs
-a checked backup and staging run. Hypertable plans/chunk behaviour remain unverified.
+The [TimescaleDB migration fixture](timescale_migration.sql) also checks the
+query on a two-chunk hypertable. On TimescaleDB 2.32.1 the predecessor query
+used a merge append over per-chunk owner indexes. The time-bounded aggregate
+scanned only the chunk in range. The migration may block while building the
+index, so verify backup recovery and run it in staging before upgrading a
+production volume.
 
 Reproduce on an isolated test database with
 [predecessor_benchmark.sql](predecessor_benchmark.sql). It creates 275,000 temporary

@@ -89,10 +89,17 @@ void TelegramNotifier::runLongPoll() {
                 username_ = name;
             }
             poll.start();
+            continue;
+        } catch (const TgBot::TgException& error) {
+            // Telegram descriptions and URLs can carry credentials.
+            if (running_)
+                std::cerr << "[telegram] polling or command handling failed (API code "
+                          << static_cast<size_t>(error.errorCode) << ")\n";
         } catch (const std::exception&) {
-            std::cerr << "[telegram] polling or command handling failed\n";
-            if (running_) std::this_thread::sleep_for(std::chrono::seconds(3));
+            if (running_)
+                std::cerr << "[telegram] transport or command processing error\n";
         }
+        if (running_) std::this_thread::sleep_for(std::chrono::seconds(3));
     }
 }
 

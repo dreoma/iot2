@@ -223,7 +223,7 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
               <div class="panel-header"><span>Токен устройства</span><span class="mono-label">{{ activeDevice.credentials_configured ? 'Настроен' : 'Не настроен' }}</span></div>
               <div class="panel-body">
                 <p class="form-intro">Для приёма данных нужен отдельный токен устройства. Новый токен заменяет предыдущий; отзыв останавливает приём данных.</p>
-                <p v-if="activeDevice.api_protocol !== 'https-encrypted'" class="message">HTTP передаёт токен открытым текстом. Используйте адаптер на доверенном localhost; для сети нужен HTTPS-прокси или защищённый VPN.</p>
+                <p v-if="activeDevice.api_protocol !== 'https-encrypted'" class="form-intro">Для клиента на том же хосте также доступен <code>http://127.0.0.1:8081/telemetry</code>.</p>
                 <div v-if="ownsDevice(activeDevice, profile)" class="credential-actions">
                   <button type="button" class="button secondary" :disabled="credentialBusy !== null || logoutBusy" @click="mutateCredentials(activeDevice)">{{ credentialBusy === activeDevice.id ? 'Выполняем…' : 'Выпустить новый токен' }}</button>
                   <button type="button" class="button secondary" :disabled="credentialBusy !== null || logoutBusy || !activeDevice.credentials_configured" @click="mutateCredentials(activeDevice, true)">Отозвать токен</button>

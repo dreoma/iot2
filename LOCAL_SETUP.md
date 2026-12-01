@@ -84,6 +84,8 @@ openssl rand -hex 32
 TRAFFIC_KEY_HEX=сюда_64_шестнадцатеричных_символа
 IOT_PASSWORD_PEPPER_HEX=сюда_другие_64_шестнадцатеричных_символа
 IOT_BIND_ADDRESS=127.0.0.1
+IOT_CORE_DB_PASSWORD=
+IOT_RULES_DB_PASSWORD=
 IOT_TELEGRAM_BOT_TOKEN=
 IOT_SMTP_URL=smtp://mailpit:1025
 IOT_SMTP_USER=
@@ -95,9 +97,8 @@ IOT_SMTP_FROM=iot@example.com
 `IOT_PASSWORD_PEPPER_HEX`. Compose передаёт перец только ядру.
 `.env` исключён из Git. Сохраните перец вместе с резервной копией настроек
 отдельно от БД. При потере перца пароли с ним придётся переустановить.
-`IOT_BIND_ADDRESS=127.0.0.1` оставляет HTTPS API и HTTP-адаптер доступными
-только с этого компьютера. Для доступа из LAN нужен HTTPS reverse proxy или
-зашифрованный VPN с ограничением доступа к ingress, как описано ниже.
+`IOT_BIND_ADDRESS=127.0.0.1` ограничивает HTTPS-вход этим компьютером.
+HTTP-адаптер на порту 8081 всегда привязан к loopback.
 `TRAFFIC_KEY_HEX` шифрует обмен адаптер/Core; пользовательский token управляет
 ресурсами; отдельный `IOT_DEVICE_TOKEN` разрешает телеметрию одного устройства.
 Эти секреты не взаимозаменяемы. Device token выдаёт API, его не генерируют
@@ -132,20 +133,11 @@ LAN_IP="$(ipconfig getifaddr en0)" sh scripts/generate-certs.sh --renew-server
 ipconfig getifaddr en0
 ```
 
-Оставьте `IOT_BIND_ADDRESS=127.0.0.1`. Для доступа по LAN настройте отдельный
-HTTPS reverse proxy с этим сертификатом: браузерный API проксируется к локальному
-HTTPS-входу с проверкой его CA и имени, а telemetry ingress — к локальному
-`http://127.0.0.1:8081`. Альтернатива — зашифрованный VPN с доступом к ingress
-только через VPN и соответствующими правилами брандмауэра.
-
-Простая смена общего `IOT_BIND_ADDRESS` на LAN-IP или `0.0.0.0` публикует также
-HTTP-порт 8081. Это передаёт device bearer открытым текстом по LAN/Wi-Fi и
-не является безопасной настройкой. Сам адаптер обслуживает HTTP, поэтому для
-удалённых клиентов TLS должен завершаться на настроенном HTTPS-прокси.
-
-На другом устройстве установите публичный `certs/ca.crt` как доверенный CA и
-откройте HTTPS-адрес настроенного прокси. Брандмауэр и Wi-Fi должны разрешать
-соединение с прокси, а прямой доступ к HTTP ingress должен быть закрыт.
+Задайте этот IP в `IOT_BIND_ADDRESS` и разрешите HTTPS-порт 8443 в
+брандмауэре для нужных клиентов. На другом устройстве установите публичный
+`certs/ca.crt` как доверенный CA. Интерфейс доступен по
+`https://<IP>:8443/app/`, устройства отправляют JSON с device bearer на
+`https://<IP>:8443/ingest/telemetry`.
 При смене IP повторите выпуск сертификата и обновите адрес публикации.
 Приватные ключи CA и сервера не передавайте другим устройствам и не добавляйте в Git.
 
@@ -163,8 +155,8 @@ docker compose ps -a
 У баз, ядра и адаптера ожидается `healthy`; для Mailpit healthcheck пока не задан.
 Сервис `db-migrate` должен завершиться с
 `Exited (0)` — это нормально: он один раз применяет повторяемые миграции перед
-запуском ядра. Миграция TimescaleDB ещё не проверена: перед применением
-к существующей базе сделайте и проверьте резервную копию. Миграция
+запуском ядра. Перед миграцией существующей базы сделайте резервную копию и
+проверьте восстановление. Миграция
 [device_credentials.sql](iot-core/db/device_credentials.sql) сохраняет устройства
 и историю, но оставляет старые устройства без credential. Их владельцы должны
 выпустить токен через `POST /devices/{id}/credentials` до новой отправки.
@@ -180,10 +172,26 @@ docker compose ps -a
 
 PostgreSQL доступен только внутри Docker-сети. Основная база называется
 `iot_core`, база правил — `iot_rules`. Данные сохраняются в Docker volumes.
-Адреса `localhost` в таблице соответствуют привязке по умолчанию;
-для удалённого клиента используйте HTTPS-адрес настроенного прокси или
-защищённый VPN, а не открытый LAN-порт адаптера. Mailpit остаётся доступен
-только локально на `localhost:8025`.
+Адреса `localhost` в таблице соответствуют привязке по умолчанию.
+Mailpit доступен только на `localhost:8025`.
+
+Для нового рабочего окружения задайте разные пароли `IOT_CORE_DB_PASSWORD`
+и `IOT_RULES_DB_PASSWORD` до первого запуска, например с помощью
+`openssl rand -hex 32`. Без них Compose использует демонстрационные пароли.
+Для существующих томов остановите ядро командой `docker compose stop iot-core`.
+Войдите в основную БД через `docker compose exec db psql -U iot_user -d iot_core`
+и смените пароль интерактивной командой `\password iot_user`. Для базы правил
+используйте `docker compose exec rules-db psql -U rules_user -d iot_rules` и
+`\password rules_user`. Обновите оба значения в `.env` и запустите
+`docker compose up -d --wait`. Пароли в `.env` задают начальную конфигурацию
+нового тома и параметры подключения. Для существующего тома PostgreSQL
+меняет пароль только через свою команду.
+
+Для резервной копии основной базы используйте `pg_dump -Fc`. Проверьте копию
+в отдельной базе с той же версией TimescaleDB. Перед `pg_restore` вызовите
+`timescaledb_pre_restore()`, после восстановления — `timescaledb_post_restore()`.
+База правил восстанавливается обычным `pg_restore`.
+[Порядок восстановления TimescaleDB](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup).
 
 ## 6. Проверить API
 
@@ -311,6 +319,10 @@ docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml --p
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml down
 ```
 
+Для проверки восстановления добавьте `CHECK_RESTART=1` к запуску Python.
+Сценарий останавливает базу правил и пересоздаёт контейнеры тестового проекта
+с теми же томами. Запускайте его отдельно от других тестов.
+
 C++-набор сохраняет проверки из ветки `postman` и добавляет проверки `/api/v1`,
 пагинации, формата ошибок и изоляции пользователей. Зависимости GTest, libcurl,
 OpenSSL и nlohmann_json устанавливаются в тестовый образ. Telegram-регистрация
@@ -325,9 +337,8 @@ Python-тест создаёт своих пользователей, устро
 Нативный `unit_tests` запускается с меткой `unit` без сервисов, а `api_tests` —
 с меткой `integration` на работающем тестовом стеке. Сборка, адреса тестов и
 экспорт `TRAFFIC_KEY_HEX` описаны в [README.md](README.md#тестирование).
-Текущий результат: прошли 68 сквозных API-проверок в нативном окружении.
-Приведённые Docker-команды и TimescaleDB не проверены; этот результат
-не подтверждает контейнерное развёртывание или реальную внешнюю доставку.
+Результаты контейнерных и нативных проверок приведены в
+[контрольной точке разработки](DEVELOPMENT_STATUS.md).
 
 Чтобы после проверки запустить обычный проект с настройками из `.env`, выполните:
 
@@ -369,6 +380,17 @@ docker compose logs --tail=100 iot-core http-adapter core-tls
   Nginx обновляет адрес через Docker DNS (кэш до 10 секунд); обязательный ручной
   перезапуск `core-tls` больше не нужен.
 - Нет писем во внешнем ящике — проверьте, не используется ли локальный Mailpit.
+
+При росте очереди правил проверьте доступность `rules-db`, число заданий и
+самый ранний срок следующей попытки. В базе правил проверьте состояния доставки
+по каналам.
+
+```bash
+docker compose exec -T db psql -U iot_user -d iot_core -c \
+  "SELECT status, count(*), min(next_attempt_at) FROM telemetry_rule_jobs GROUP BY status"
+docker compose exec -T rules-db psql -U rules_user -d iot_rules -c \
+  "SELECT channel, status, count(*) FROM notification_deliveries GROUP BY channel, status"
+```
 
 ## Если нужна сборка C++ непосредственно на Mac
 

@@ -16,6 +16,7 @@
 
 #include <drogon/drogon.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <sstream>
 
@@ -26,6 +27,42 @@ namespace {
 void sendError(const std::function<void(const HttpResponsePtr &)> &callback,
                HttpStatusCode status, const std::string &message) {
     api::error(callback, status, message);
+}
+
+void acknowledgeTelemetry(RuleEvaluationService &evaluations,
+                          const Json::Value &stored, const std::string &lease,
+                          Json::Value saved,
+                          const std::function<void(const HttpResponsePtr &)> &callback) {
+    auto answer = [saved = std::move(saved), callback](bool evaluated, int count) mutable {
+        saved["rules_evaluated"] = evaluated;
+        saved["rule_evaluation_pending"] = !evaluated;
+        saved["notifications_created"] = count;
+        auto response = HttpResponse::newHttpJsonResponse(saved);
+        response->setStatusCode(k201Created);
+        callback(response);
+    };
+    if (lease.empty()) {
+        evaluations.evaluateNow(stored, lease, std::move(answer));
+        return;
+    }
+
+    // The measurement and job are already committed. Leave time to send
+    // the acknowledgement before the adapter's five-second transfer timeout.
+    auto completed = std::make_shared<std::atomic_bool>(false);
+    auto response = std::make_shared<decltype(answer)>(std::move(answer));
+    const auto complete = [completed, response](bool evaluated, int count) {
+        if (!completed->exchange(true))
+            (*response)(evaluated, count);
+    };
+    auto *loop = app().getLoop();
+    const auto timer = loop->runAfter(2.0, [complete] { complete(false, 0); });
+    evaluations.evaluateNow(stored, lease, [loop, timer, complete, id = stored["id"].asInt64()]
+                            (bool evaluated, int count) {
+        loop->invalidateTimer(timer);
+        if (!evaluated)
+            LOG_ERROR << "Rule evaluation failed for telemetry " << id;
+        complete(evaluated, count);
+    });
 }
 
 bool isValidDeviceBody(const Json::Value *body) {
@@ -408,20 +445,7 @@ void registerDeviceRoutes(std::shared_ptr<RuleEvaluationService> evaluations, co
                         : Json::Value(
                               Json::Int64(row["telegram_id"].as<int64_t>()));
                 const auto lease = row["evaluation_lease"].isNull() ? "" : row["evaluation_lease"].as<std::string>();
-                evaluations->evaluateNow(stored, lease, [saved, callback](bool ok,
-                                                        int count) mutable {
-                      // Телеметрия уже сохранена. Ошибка rules-db видна
-                      // клиенту, но не маскируется под потерю измерения.
-                      saved["rules_evaluated"] = ok;
-                      saved["rule_evaluation_pending"] = !ok;
-                      saved["notifications_created"] = count;
-                      if (!ok)
-                        LOG_ERROR << "Rule evaluation failed for telemetry "
-                                  << saved["id"].asInt64();
-                      auto response = HttpResponse::newHttpJsonResponse(saved);
-                      response->setStatusCode(k201Created);
-                      callback(response);
-                    });
+                acknowledgeTelemetry(*evaluations, stored, lease, std::move(saved), callback);
               },
               [callback](const DrogonDbException &) {
                 sendError(callback, k503ServiceUnavailable, "telemetry storage unavailable");

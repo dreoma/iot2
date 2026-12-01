@@ -5,6 +5,7 @@ No Docker, third-party Python modules, insecure TLS or real recipients required.
 import argparse
 import contextlib
 import http.server
+import json
 from pathlib import Path
 import socket
 import socketserver
@@ -34,6 +35,16 @@ class Backend(http.server.BaseHTTPRequestHandler):
             return
         body = self.server.identity.encode()
         self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path != "/telemetry" or self.headers.get("Authorization") != "Bearer test-device":
+            self.send_error(400)
+            return
+        self.send_response(201)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -98,6 +109,8 @@ def check(args, configuration):
              f"resolver 127.0.0.1:{dns.server_address[1]} valid=1s ipv6=off;"),
             ("set $core_backend http://iot-core:8080;",
              f"set $core_backend http://iot-core.test:{first.server_port};"),
+            ("set $adapter_ingress http://http-adapter:8081/telemetry;",
+             f"set $adapter_ingress http://http-adapter.test:{first.server_port}/telemetry;"),
         ):
             text = substitute(text, old, new)
         paths = "\n".join(f"{name}_temp_path {root / name};" for name in
@@ -133,6 +146,15 @@ def check(args, configuration):
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             wait_for("backend-a")
+            sample = {"device_id": 1, "data": {"temperature": 22.5}}
+            post = urllib.request.Request(
+                f"https://127.0.0.1:{port}/ingest/telemetry",
+                data=json.dumps(sample).encode(), headers={
+                    "Authorization": "Bearer test-device", "Content-Type": "application/json",
+                },
+            )
+            with opener.open(post, timeout=3) as response:
+                assert response.status == 201 and json.load(response) == sample
             with dns.state_lock:
                 dns.address = "127.0.0.2"
             wait_for("backend-b")  # The same Nginx master must pick up the changed IP.

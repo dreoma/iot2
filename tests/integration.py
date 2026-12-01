@@ -8,6 +8,7 @@ import os
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+CA_FILE = os.getenv("IOT_TEST_CA_FILE", str(ROOT / "certs/ca.crt"))
 
 
 def request(method, path, body=None, adapter=False, expected=200, token=None):
@@ -15,7 +16,7 @@ def request(method, path, body=None, adapter=False, expected=200, token=None):
     if adapter:
         url = "http://127.0.0.1:18081" + path
     else:
-        command += ["--cacert", str(ROOT / "certs/ca.crt"),
+        command += ["--cacert", CA_FILE,
                     "--resolve", "core-tls:18443:127.0.0.1"]
         url = "https://core-tls:18443" + path
     if token:
@@ -71,6 +72,70 @@ def register(mail, telegram_id, password, verify_boundaries=False):
     return user
 
 
+def compose(*args, capture=False):
+    command = ["docker", "compose", "-p", os.getenv("COMPOSE_PROJECT_NAME", "iot2-test")]
+    if not os.getenv("COMPOSE_FILE"):
+        command += ["-f", "docker-compose.yml", "-f", "tests/compose.local.yml"]
+    return subprocess.run([*command, *args], cwd=ROOT, timeout=100, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def verify_recovery(api, user_id, device_id, device_token, rule_id, rule):
+    if compose("port", "core-tls", "8443", capture=True).strip() != "127.0.0.1:18443":
+        raise RuntimeError("CHECK_RESTART requires the Compose project on the test HTTPS port")
+
+    def send(temperature):
+        return request("POST", "/ingest/telemetry",
+                       {"device_id": device_id, "data": {"temperature": temperature}},
+                       expected=201, token=device_token)
+
+    def sql(service, user, database, query):
+        return compose("exec", "-T", service, "psql", "-U", user, "-d", database,
+                       "-v", "ON_ERROR_STOP=1", "-At", "-c", query, capture=True).strip()
+
+    api("PUT", f"/rules/{rule_id}", {**rule, "enabled": True})
+    assert send(20)["rules_evaluated"] is True
+    recovered = False
+    try:
+        compose("stop", "rules-db")
+        saved = send(42)
+        assert saved["rule_evaluation_pending"] is True
+        measurement_id = int(saved["id"])
+        readings_path = f"/devices/{device_id}/telemetry"
+        before = api("GET", readings_path)
+        assert before[0]["id"] == measurement_id
+        job_query = f"SELECT status FROM telemetry_rule_jobs WHERE telemetry_id={measurement_id}"
+        assert sql("db", "iot_user", "iot_core", job_query) in ("processing", "pending")
+        receipts_query = "SELECT count(*) FROM telemetry_replay_receipts"
+        receipts = int(sql("db", "iot_user", "iot_core", receipts_query))
+        assert receipts > 0
+
+        compose("stop", "--timeout", "25")
+        compose("up", "--no-build", "--force-recreate", "-d", "--wait", "--wait-timeout", "75")
+        recovered = True
+        assert api("GET", readings_path) == before
+        assert int(sql("db", "iot_user", "iot_core", receipts_query)) == receipts
+        deadline = time.monotonic() + 40
+        while sql("db", "iot_user", "iot_core", job_query):
+            assert time.monotonic() < deadline, "Rule evaluation job did not recover"
+            time.sleep(1)
+
+        notifications = api("GET", f"/users/{user_id}/notifications")
+        matches = [item for item in notifications if item["telemetry_id"] == measurement_id]
+        assert len(matches) == 1, matches
+        notification_id = int(matches[0]["id"])
+        delivery_query = ("SELECT status FROM notification_deliveries "
+                          f"WHERE notification_id={notification_id} ORDER BY channel")
+        deadline = time.monotonic() + 15
+        while sql("rules-db", "rules_user", "iot_rules", delivery_query) != "sent\nsent":
+            assert time.monotonic() < deadline, "Recovered delivery did not reach both local channels"
+            time.sleep(1)
+        print("OK: HTTPS 201 during outage, measurements preserved on container recreation, job and delivery recovered")
+    finally:
+        if not recovered:
+            compose("up", "--no-build", "-d", "--wait", "--wait-timeout", "75")
+
+
 stamp = time.time_ns() // 1000
 mail = f"integration-{stamp}@example.com"
 password = "Integration password for API"
@@ -102,12 +167,14 @@ try:
         "name": "integration", "notifications_enabled": True
     }, expected=201)
     device_id = device["id"]
+    device_token = device["device_token"]
+    adapter_post = partial(request, "POST", "/telemetry", adapter=True, token=device_token)
     api("PUT", f"/devices/{device_id}", {"name": "updated", "notifications_enabled": False})
     assert api("GET", f"/users/{user_id}")["users_devices"][0]["id"] == device_id
     data = {"temperature": 22.5, "humidity": 48}
-    saved = request("POST", "/telemetry", {
-        "device_id": device_id, "data": data
-    }, adapter=True, expected=201)
+    ingress_body = {"device_id": device_id, "data": data}
+    request("POST", "/ingest/telemetry", ingress_body, expected=401)
+    saved = request("POST", "/ingest/telemetry", ingress_body, token=device_token, expected=201)
     assert saved["data"] == data
     assert saved["user_id"] == user_id
     device = api("GET", f"/devices/{device_id}")
@@ -125,8 +192,7 @@ try:
     assert len(api("GET", f"/devices/{device_id}/rules")) == 1
 
     def telemetry(data, count):
-        result = request("POST", "/telemetry", {"device_id": device_id, "data": data},
-                         adapter=True, expected=201)
+        result = adapter_post({"device_id": device_id, "data": data}, expected=201)
         assert result["rules_evaluated"] is True, result
         assert result["notifications_created"] == count, result
         assert result["device_id"] == device_id
@@ -232,6 +298,8 @@ try:
     })["user_id"] == user_id
     assert next(n for n in api("GET", f"/users/{user_id}/notifications")
                 if n["id"] == notifications[0]["id"])["context"] == context
+    if os.getenv("CHECK_RESTART") == "1":
+        verify_recovery(api, user_id, device_id, device_token, rule_ids[0], rule)
 
     updated_password = "Different integration password"
     api("PUT", "/auth/password", {
@@ -265,9 +333,5 @@ finally:
         other_api("DELETE", f"/users/{other_user_id}", expected=204)
     if user_id is not None:
         # Удаляются только уведомления созданного этим тестом пользователя.
-        subprocess.check_call([
-            "docker", "compose", "-p", os.getenv("COMPOSE_PROJECT_NAME", "iot2-test"),
-            "exec", "-T", "rules-db", "psql",
-            "-U", "rules_user", "-d", "iot_rules", "-c",
-            f"DELETE FROM notifications WHERE user_id={int(user_id)}"
-        ], cwd=ROOT, stdout=subprocess.DEVNULL)
+        compose("exec", "-T", "rules-db", "psql", "-U", "rules_user", "-d", "iot_rules",
+                "-c", f"DELETE FROM notifications WHERE user_id={int(user_id)}", capture=True)

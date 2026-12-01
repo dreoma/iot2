@@ -12,7 +12,8 @@ RUN git init /tmp/tgbot-cpp \
  && cmake -S /tmp/tgbot-cpp -B /tmp/tgbot-cpp/build -DCMAKE_BUILD_TYPE=Release \
  && cmake --build /tmp/tgbot-cpp/build -j2 \
  && cmake --install /tmp/tgbot-cpp/build
-COPY . /app
+COPY common /app/common
+COPY iot-core /app/iot-core
 RUN cmake -S . -B build && cmake --build build -j2
 
 FROM ubuntu:24.04

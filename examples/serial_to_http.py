@@ -11,9 +11,29 @@ import urllib.request
 import serial
 
 
+def serial_lines(port):
+    pending = bytearray()
+    oversized = False
+    while True:
+        chunk = port.readline(4097)
+        if not chunk:
+            continue
+        if not oversized:
+            pending.extend(chunk)
+            if len(pending) > 4096:
+                pending.clear()
+                oversized = True
+                print("Oversized serial line skipped", flush=True)
+        if chunk.endswith(b"\n"):
+            if not oversized:
+                yield bytes(pending)
+                pending.clear()
+            oversized = False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", required=True, help="USB serial port, e.g. /dev/ttyUSB0")
+    parser.add_argument("--port", required=True, help="USB serial port, e.g. COM7 or /dev/ttyUSB0")
     parser.add_argument("--device-id", type=int, required=True)
     parser.add_argument("--url", default="http://127.0.0.1:8081/telemetry")
     parser.add_argument("--baud", type=int, default=9600)
@@ -25,21 +45,19 @@ def main() -> None:
         parser.error("IOT_DEVICE_TOKEN must be set to a 64-character lowercase hex device token")
 
     with serial.Serial(args.port, args.baud, timeout=2) as port:
-        while True:
+        for raw in serial_lines(port):
             try:
-                raw = port.read_until(b"\n", size=4097)
-                if not raw:
-                    continue
-                if len(raw) > 4096 or not raw.endswith(b"\n"):
-                    port.reset_input_buffer()
-                    print("Incomplete or oversized serial line skipped", flush=True)
-                    continue
                 data = json.loads(raw.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("Arduino payload must be a JSON object")
                 body = json.dumps(
                     {"device_id": args.device_id, "data": data}, allow_nan=False
                 ).encode("utf-8")
+            except ValueError:
+                print("Invalid serial JSON skipped", flush=True)
+                continue
+
+            try:
                 request = urllib.request.Request(
                     args.url, data=body, headers={
                         "Content-Type": "application/json",
@@ -48,8 +66,6 @@ def main() -> None:
                 )
                 with urllib.request.urlopen(request, timeout=10) as response:
                     response.read()
-            except (ValueError, UnicodeError):
-                print("Invalid serial JSON skipped", flush=True)
             except urllib.error.HTTPError as error:
                 print(f"Server rejected measurement: HTTP {error.code}", flush=True)
             except (urllib.error.URLError, TimeoutError):
