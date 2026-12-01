@@ -208,7 +208,7 @@ unset REG_TOKEN
 ----
 
 Регистрацию выполняют один раз. Для входа сохраните токен из JSON в переменную
-текущей оболочки. В примере используется `python3` для разбора ответа.
+текущей оболочки. В примере используется `jq` для разбора ответа.
 
 [source,bash]
 ----
@@ -216,7 +216,7 @@ sprint5_login() {
   local response
   response=$(core https://core-tls:8443/auth/login \
     -H 'Content-Type: application/json' -d "$1") || return
-  TOKEN=$(printf '%s\n' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  TOKEN=$(printf '%s\n' "$response" | jq -er '.token')
 }
 
 sprint5_login '{"mail":"sprint5@example.com","password":"Sprint 5 test password"}'

@@ -24,7 +24,7 @@ termination path. A future upgrade of Drogon/Trantor should repeat both checks.
 
 ## Certificate correction
 
-The old generated root lacked the CA keyUsage extension. Strict OpenSSL/Python
+The old generated root lacked the CA keyUsage extension. Strict OpenSSL
 verification rejected it despite ordinary curl verification succeeding.
 [ca-cert.cnf](../scripts/ca-cert.cnf) now explicitly sets critical CA constraints,
 keyCertSign/cRLSign, SKI and AKI. The server certificate has SAN, serverAuth,
@@ -39,13 +39,15 @@ certificate alone cannot add missing extensions to its CA.
 
 ```sh
 CERT_DIR=build/nginx-certs sh scripts/generate-certs.sh
-python3 tests/nginx_dns_test.py --nginx nginx \
+cmake -S tests -B build/local-tests
+cmake --build build/local-tests --target nginx_dns_test
+build/local-tests/nginx_dns_test --nginx nginx \
   --ca build/nginx-certs/ca.crt --cert build/nginx-certs/server.crt \
   --key build/nginx-certs/server.key
 ```
 
-Requires Nginx, OpenSSL and Python 3 (standard library only), with permission to
-bind temporary loopback ports. Both production and test Nginx server configurations
+The test requires Nginx, OpenSSL, CMake, C++20, libcurl, nlohmann_json, and Drogon,
+with permission to bind temporary loopback ports. Both production and test Nginx server configurations
 are read from the repository. Only fixture addresses, certificates and ports are
 substituted; a local DNS server changes the backend A record from 127.0.0.1 to
 127.0.0.2. The same Nginx master must pick up the change, preserve the request URI

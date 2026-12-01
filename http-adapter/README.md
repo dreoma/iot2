@@ -44,19 +44,20 @@ curl -X POST http://127.0.0.1:8081/telemetry \
   -d '{"device_id":1,"data":{"temperature":22.5,"humidity":48}}'
 ```
 
-USB-пример [serial_to_http.py](../examples/serial_to_http.py) требует `pyserial`
-и читает экспортированный `IOT_DEVICE_TOKEN`. Он проверяет формат, добавляет
-Bearer header и не печатает секрет. Не задавайте секрет литералом в команде
-`export IOT_DEVICE_TOKEN=<секрет>`: она останется в history.
+USB-пример [serial_to_http.cpp](../examples/serial_to_http.cpp) читает
+`IOT_DEVICE_TOKEN` из окружения и добавляет Bearer header. Для сборки нужны
+CMake, C++20, nlohmann_json и на Linux/macOS libcurl.
 
 ```bash
-python3 examples/serial_to_http.py --port /dev/ttyUSB0 --device-id 1
+cmake -S examples -B build/serial-bridge
+cmake --build build/serial-bridge
+build/serial-bridge/serial_to_http --port /dev/ttyUSB0 --device-id 1
 unset IOT_DEVICE_TOKEN
 ```
 
 Команда запускается из корня проекта. Arduino передаёт по одному JSON-объекту
-на строку. Пример не буферизует и автоматически не повторяет POST; физическое
-USB-устройство не проверялось.
+на строку. При недоступности адаптера мост сообщает о потерянном замере.
+[Настройка USB-порта](../LOCAL_SETUP.md#usb-мост).
 
 ## Прямой GCM и replay
 
@@ -89,7 +90,9 @@ nonce и считается новым измерением: это не иде�
 адаптер, проверяет TLS штатным CA и не отправляет уведомлений:
 
 ```bash
-python3 tests/adapter_backpressure_test.py --adapter build/http-adapter/http-adapter \
+cmake -S tests -B build/local-tests
+cmake --build build/local-tests --target adapter_backpressure_test
+build/local-tests/adapter_backpressure_test --adapter build/http-adapter/http-adapter \
   --ca certs/ca.crt --cert certs/server.crt --key certs/server.key
 ```
 

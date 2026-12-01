@@ -19,7 +19,7 @@ Rule engine и примеры API правил описаны в [iot-core/RULES
 | `iot-core/db/` | Схемы и миграции PostgreSQL/TimescaleDB |
 | `nginx/`, `scripts/`, `certs/` | HTTPS-вход, выпуск и локальное хранение сертификатов |
 | `postman/` | Коллекции запросов API |
-| `tests/` | Python-интеграция, C++ API-тесты, локальные заглушки и отдельный стенд |
+| `tests/` | Сквозные и модульные C++-тесты, локальные заглушки и отдельный стенд |
 
 В `main` объединены ветки `front`, `front2`, `postman` и `time-serial-data`.
 История всех веток сохранена. REST API `/api/v1` работает с той же авторизацией,
@@ -110,22 +110,23 @@ User token управляет ресурсами и читает историю;
 принимает любой JSON-объект. Подробности — в
 [схеме полей устройства](iot-core/README.md#схема-полей-устройства).
 
-Arduino Nano V3.0 не имеет Wi-Fi. Промежуточный компьютер может читать
-newline-delimited JSON через USB и отправлять его адаптеру. Пример находится в
-[`examples/serial_to_http.py`](examples/serial_to_http.py); для него нужен только
-`pyserial` (`python3 -m pip install pyserial`) и экспортированный выше
-`IOT_DEVICE_TOKEN`. Скрипт читает его из окружения, проверяет 64 lowerhex,
-добавляет Bearer header и не печатает секрет. Не вводите
-`export IOT_DEVICE_TOKEN=<секрет>` в командную строку. Строка от
-Arduino должна иметь вид `{"temperature":23.5,"humidity":48.2}`.
+Arduino Nano V3.0 может передавать JSON через USB. Программа
+[`serial_to_http`](examples/serial_to_http.cpp) читает по одному объекту на
+строку и отправляет его адаптеру с `IOT_DEVICE_TOKEN` из окружения.
+Для сборки нужны CMake, компилятор C++20 и nlohmann_json. Linux и macOS
+используют libcurl, Windows использует WinHTTP.
 
 ```bash
-python3 examples/serial_to_http.py --port /dev/ttyUSB0 --device-id 1
+cmake -S examples -B build/serial-bridge
+cmake --build build/serial-bridge
+build/serial-bridge/serial_to_http --port /dev/ttyUSB0 --device-id 1
 unset IOT_DEVICE_TOKEN
 ```
 
-Пример не хранит измерения при недоступности сервера. Физическое устройство
-не тестировалось.
+Перед запуском экспортируйте токен через скрытый ввод, как в примере выше.
+Формат строки от датчика — `{"temperature":23.5,"humidity":48.2}`. При сбое
+доставки программа сообщает об ошибке и продолжает читать порт.
+[Настройка USB-порта и Windows](LOCAL_SETUP.md#usb-мост).
 
 ## Тестирование
 

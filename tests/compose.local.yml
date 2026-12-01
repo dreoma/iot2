@@ -17,10 +17,9 @@ services:
       IOT_TELEGRAM_API_URL: "http://telegram-test:8085"
       IOT_SMTP_URL: smtp://mailpit:1025
   telegram-test:
-    image: python:3.12-alpine
-    command: ["python3", "/test/telegram_mock.py"]
-    volumes:
-      - ./tests/telegram_mock.py:/test/telegram_mock.py:ro
+    build:
+      context: .
+      dockerfile: tests/telegram_mock.Dockerfile
     ports:
       - "127.0.0.1:18085:8085"
   api-tests:

@@ -155,7 +155,7 @@ auth/frontend main оставлены совместимыми. При обно�
 
 Следуйте [LOCAL_SETUP.md](LOCAL_SETUP.md): подготовьте .env и локальные TLS-сертификаты,
 выполните `docker compose config -q`, `docker compose up --build -d --wait`
-и `docker compose ps -a`. Для C++ API и Python-сценария используйте отдельный
+и `docker compose ps -a`. Для API-тестов и сквозного сценария используйте отдельный
 [тестовый Compose override](LOCAL_SETUP.md#8-проверить-тестами-без-реальных-рассылок).
 Рабочие БД и тома не менялись.
 
@@ -168,7 +168,7 @@ auth/frontend main оставлены совместимыми. При обно�
 - [rule_evaluation_repository.h](iot-core/src/repositories/rule_evaluation_repository.h), [rule_evaluation_repository.cpp](iot-core/src/repositories/rule_evaluation_repository.cpp) — claim/mark/fencing.
 - [RuleEvaluationService.h](iot-core/src/services/RuleEvaluationService.h), [RuleEvaluationService.cpp](iot-core/src/services/RuleEvaluationService.cpp) — inline и фоновое восстановление.
 - [DeviceToken.vue](front/src/components/DeviceToken.vue) — одноразовый UI токена.
-- [device_token_tests.cpp](tests/api/device_token_tests.cpp), [adapter_backpressure_test.py](tests/adapter_backpressure_test.py) — parser и перегрузка.
+- [device_token_tests.cpp](tests/api/device_token_tests.cpp), [adapter_backpressure_test.cpp](tests/adapter_backpressure_test.cpp) — parser и перегрузка.
 - [CMakeLists.txt](tests/rule_evaluation/CMakeLists.txt), [rule_evaluation_tests.cpp](tests/rule_evaluation/rule_evaluation_tests.cpp) — 15 DB-тестов очереди.
 
 Изменённые файлы:
@@ -180,6 +180,6 @@ auth/frontend main оставлены совместимыми. При обно�
 - Правила: [rule_engine.h](iot-core/src/services/rule_engine.h), [rule_engine.cpp](iot-core/src/services/rule_engine.cpp).
 - Adapter: [main.cpp](http-adapter/src/main.cpp) — authentication, bounded workers и drain.
 - UI: [App.vue](front/src/App.vue), [DeviceEditor.vue](front/src/components/DeviceEditor.vue), [device-config.js](front/src/device-config.js), [style.css](front/src/style.css).
-- Клиенты: [serial_to_http.py](examples/serial_to_http.py), [iot2.postman_collection.json](postman/iot2.postman_collection.json), [notifications.postman_collection.json](postman/notifications.postman_collection.json).
+- Клиенты: [serial_to_http.cpp](examples/serial_to_http.cpp), [iot2.postman_collection.json](postman/iot2.postman_collection.json), [notifications.postman_collection.json](postman/notifications.postman_collection.json).
 - Тесты: [CMakeLists.txt](tests/api/CMakeLists.txt), [api_tests.cpp](tests/api/api_tests.cpp), [repository_tests.cpp](tests/postgres/repository_tests.cpp).
 - Документация: [README.md](README.md), [LOCAL_SETUP.md](LOCAL_SETUP.md), [MERGE_NOTES.md](MERGE_NOTES.md), [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md), [Core README](iot-core/README.md), [RULES.md](iot-core/RULES.md), [Adapter README](http-adapter/README.md), [Frontend README](front/README.md), [NOTIFICATIONS.md](postman/NOTIFICATIONS.md).

@@ -9,10 +9,9 @@
   выберите версию для Apple Silicon или Intel. После установки запустите приложение.
 - Git — для получения проекта. На macOS можно установить вместе с Command Line Tools:
   `xcode-select --install` (если инструменты уже установлены, повторять не нужно).
-- Python 3 — для интеграционных тестов и примера USB-адаптера Arduino.
-  Проверьте `python3 --version`.
-  Если его нет, установите с [python.org](https://www.python.org/downloads/macos/)
-  или командой `brew install python`, если уже используете Homebrew.
+- CMake, компилятор C++20 и nlohmann_json для нативной сборки USB-моста и
+  сквозных тестов. На macOS можно установить CMake и JSON-заголовки через
+  `brew install cmake nlohmann-json`.
 - Postman — необязательно, для ручного тестирования API.
 
 Проверка Docker:
@@ -255,21 +254,26 @@ curl --noproxy '*' -X POST http://localhost:8081/telemetry \
 `api_protocol` задаёт предпочитаемый способ подключения (`http-json` или
 `https-encrypted`). [Формат настройки устройства](iot-core/README.md#схема-полей-устройства).
 
-Arduino Nano V3.0 может передавать JSON через USB в
-[examples/serial_to_http.py](examples/serial_to_http.py). Для запуска нужны
-`pyserial`, созданное устройство и экспортированный выше `IOT_DEVICE_TOKEN`.
-Скрипт читает секрет из окружения и добавляет Bearer header, не печатая токен.
-Не записывайте секрет литералом в команду `export`: она останется в history.
+### USB-мост
+
+[USB-мост](examples/serial_to_http.cpp) читает JSON с последовательного порта
+на скорости `9600` и отправляет его адаптеру. Используйте ID созданного
+устройства и экспортированный выше `IOT_DEVICE_TOKEN`.
 
 ```bash
-python3 -m pip install pyserial
-python3 examples/serial_to_http.py --port /dev/ttyUSB0 --device-id 1
+cmake -S examples -B build/serial-bridge
+cmake --build build/serial-bridge
+build/serial-bridge/serial_to_http --port /dev/ttyUSB0 --device-id 1
 unset IOT_DEVICE_TOKEN
 ```
 
-В macOS укажите свой порт вида `/dev/cu.usbserial-*`. Arduino отправляет по
-одному JSON-объекту на строку, например `{"temperature":23.5,"humidity":48.2}`.
-Пример не буферизует данные при недоступности сервера; физическая плата не проверялась.
+На macOS укажите `/dev/cu.usbserial-*`. В Windows соберите тот же CMake-проект
+с компилятором C++20 и пакетом nlohmann_json (например, через vcpkg), затем
+запустите `serial_to_http.exe --port COM7 --device-id 1` в Windows.
+Для нестандартного порта адаптера добавьте `--url http://127.0.0.1:8082/telemetry`.
+Токен вводится в окружение локально. USB-порт должен быть свободен от монитора
+Arduino IDE. Устройство передаёт один JSON-объект на строку, например
+`{"temperature":23.5,"humidity":48.2}`. Мост сообщает о сбоях доставки.
 
 Core атомарно сохраняет SHA-256 принятого GCM-пакета в
 `telemetry_replay_receipts` вместе с измерением. Повтор того же пакета при
@@ -313,13 +317,15 @@ docker compose restart core-tls
 
 ```bash
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml up --build -d --wait
-COMPOSE_PROJECT_NAME=iot2-test CHECK_EMAIL=1 python3 tests/integration.py
+cmake -S tests -B build/local-integration -DIOT_BUILD_TEST_FIXTURES=OFF
+cmake --build build/local-integration --target integration
+COMPOSE_PROJECT_NAME=iot2-test CHECK_EMAIL=1 build/local-integration/integration
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml --profile test build api-tests
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml --profile test run --rm --no-deps api-tests
 docker compose -p iot2-test -f docker-compose.yml -f tests/compose.local.yml down
 ```
 
-Для проверки восстановления добавьте `CHECK_RESTART=1` к запуску Python.
+Для проверки восстановления добавьте `CHECK_RESTART=1` к запуску `integration`.
 Сценарий останавливает базу правил и пересоздаёт контейнеры тестового проекта
 с теми же томами. Запускайте его отдельно от других тестов.
 
@@ -328,7 +334,7 @@ C++-набор сохраняет проверки из ветки `postman` и 
 OpenSSL и nlohmann_json устанавливаются в тестовый образ. Telegram-регистрация
 проверяется через локальную заглушку.
 
-Python-тест создаёт своих пользователей, устройства и правила, проверяет телеметрию,
+Сквозной тест создаёт своих пользователей, устройства и правила, проверяет телеметрию,
 связь с владельцем, снимки событий и доставку писем, затем удаляет свои записи
 из баз. Тестовые письма остаются в локальном Mailpit. Это проверки локальных
 заглушек, а не реальной доставки Telegram/внешнего SMTP. При аварийном завершении

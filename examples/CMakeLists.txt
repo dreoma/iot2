@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.20)
+project(iot_serial_bridge LANGUAGES CXX)
+
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(serial_to_http serial_to_http.cpp)
+target_compile_features(serial_to_http PRIVATE cxx_std_20)
+target_link_libraries(serial_to_http PRIVATE nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(serial_to_http PRIVATE winhttp)
+else()
+    find_package(CURL REQUIRED)
+    target_link_libraries(serial_to_http PRIVATE CURL::libcurl)
+endif()

@@ -29,7 +29,8 @@ HttpResponse HttpClient::request(
     const std::string& body,
     const std::string& caFile,
     const std::string& resolve,
-    const std::string& token
+    const std::string& token,
+    std::chrono::milliseconds timeout
 )
 {
     CURL* curl = curl_easy_init();
@@ -87,7 +88,8 @@ HttpResponse HttpClient::request(
 
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeResponse);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeout.count()));
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 
     if (!caFile.empty())
     {

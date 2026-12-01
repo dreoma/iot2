@@ -67,10 +67,14 @@ nginx-tests:
   image: ubuntu:24.04
   before_script:
     - apt-get update -qq
-    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx openssl python3
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx openssl cmake g++ libcurl4-openssl-dev nlohmann-json3-dev libdrogon-dev libjsoncpp-dev libc-ares-dev libbrotli-dev libmariadb-dev libmariadb-dev-compat libhiredis-dev libpq-dev libsqlite3-dev libssl-dev libyaml-cpp-dev uuid-dev zlib1g-dev
   script:
     - CERT_DIR=build/nginx-certs sh scripts/generate-certs.sh
-    - python3 tests/nginx_dns_test.py --ca build/nginx-certs/ca.crt --cert build/nginx-certs/server.crt --key build/nginx-certs/server.key
+    - cmake -S tests -B build/local-tests
+    - cmake --build build/local-tests -j2
+    - cmake -S examples -B build/serial-bridge
+    - cmake --build build/serial-bridge -j2
+    - build/local-tests/nginx_dns_test --ca build/nginx-certs/ca.crt --cert build/nginx-certs/server.crt --key build/nginx-certs/server.key
 
 build-services:
   stage: test
