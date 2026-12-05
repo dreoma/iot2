@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "repositories/rule_evaluation_repository.h"
+#include "repositories/rule_repository.h"
 #include "services/RuleEvaluationService.h"
 
 #include <chrono>
@@ -54,6 +55,7 @@ class RuleEvaluationTest : public testing::Test
         migrate(rulesMigration_, "iot-core/db/notification_delivery.sql");
         rules_->execSqlSync("INSERT INTO rules(device_id,user_id,field,operator,threshold,message) "
             "VALUES(1,1,'temperature','gt',20,'threshold')");
+        migrate(rulesMigration_, "iot-core/db/rule_notification_interval.sql");
         notifications_ = std::make_shared<NotificationService>(std::vector<std::unique_ptr<INotifier>>{});
     }
     void TearDown() override {
@@ -134,6 +136,78 @@ class RuleEvaluationTest : public testing::Test
     std::string mainSchema_, rulesSchema_;
     bool mainCreated_ = false, rulesCreated_ = false;
 };
+
+TEST_F(RuleEvaluationTest, RepeatsOnlyOnNewViolationsAfterTheInterval) {
+    RuleEngine engine(notifications_, rules_);
+    auto now = [&] { return rules_->execSqlSync("SELECT clock_timestamp()::text AS time")[0]["time"].as<std::string>(); };
+    auto publish = [&](long long id, int value, const std::string &receivedAt) {
+        auto reading = snapshot(id);
+        reading["received_at"] = receivedAt;
+        reading["previous_data"]["temperature"] = 25;
+        reading["data"]["temperature"] = value;
+        const auto [ok, count] = await([&](auto done) { engine.evaluate(reading, done); });
+        EXPECT_TRUE(ok);
+        return count;
+    };
+
+    EXPECT_EQ(publish(1, 30, now()), 0);
+    rules_->execSqlSync("UPDATE rules SET notification_interval_seconds=60");
+    EXPECT_EQ(publish(2, 30, now()), 1);
+    EXPECT_EQ(publish(3, 31, now()), 0);
+    expectSingleNotification();
+
+    const auto old = rules_->execSqlSync(
+        "SELECT (clock_timestamp()-interval '10 minutes')::text AS time")[0]["time"].as<std::string>();
+    rules_->execSqlSync("UPDATE rules SET last_interval_notification_at=clock_timestamp()-interval '61 seconds'");
+    EXPECT_EQ(publish(2, 30, now()), 0); // Replay cannot consume another interval.
+    EXPECT_EQ(publish(4, 33, old), 0);
+    EXPECT_EQ(publish(5, 19, now()), 0);
+    EXPECT_EQ(publish(6, 32, now()), 1);
+    EXPECT_EQ(rules_->execSqlSync("SELECT count(*) AS n FROM notifications")[0]["n"].as<int>(), 2);
+    EXPECT_EQ(rules_->execSqlSync("SELECT count(*) AS n FROM notification_deliveries")[0]["n"].as<int>(), 4);
+}
+
+TEST_F(RuleEvaluationTest, ConcurrentViolationsShareOneInterval) {
+    rules_->execSqlSync("UPDATE rules SET notification_interval_seconds=60");
+    RuleEngine engine(notifications_, rules_);
+    auto publish = [&](long long id) {
+        return await([&](auto done) { engine.evaluate(snapshot(id), done); });
+    };
+    auto first = std::async(std::launch::async, publish, 10);
+    auto second = std::async(std::launch::async, publish, 11);
+    const auto [firstOk, firstCount] = first.get();
+    const auto [secondOk, secondCount] = second.get();
+    EXPECT_TRUE(firstOk);
+    EXPECT_TRUE(secondOk);
+    EXPECT_EQ(firstCount + secondCount, 1);
+    expectSingleNotification();
+}
+
+TEST_F(RuleEvaluationTest, UpdatingRuleWithoutAnIntervalPreservesIt) {
+    rules_->execSqlSync("UPDATE rules SET notification_interval_seconds=60");
+    RuleRepository repository(rules_);
+    Json::Value rule;
+    rule["device_id"] = 1;
+    rule["field"] = "temperature";
+    rule["operator"] = "gt";
+    rule["threshold"] = 20;
+    rule["message"] = "updated";
+    rule["enabled"] = false;
+    auto save = [&](long long id) {
+        const auto [ok, count] = await([&](auto done) {
+            repository.save(id, 1, rule, [done](const Result &rows) {
+                const auto saved = rows.empty() ? Json::Value() : ruleJson(rows[0]);
+                done(saved.isMember("notification_interval_seconds"), saved["notification_interval_seconds"].asInt());
+            }, [done](const drogon::orm::DrogonDbException &) { done(false, 0); });
+        });
+        EXPECT_TRUE(ok);
+        return count;
+    };
+    EXPECT_EQ(save(1), 60);
+    EXPECT_EQ(save(0), 0);
+    rule["notification_interval_seconds"] = 0;
+    EXPECT_EQ(save(1), 0);
+}
 
 TEST_F(RuleEvaluationTest, DefaultsOwnInlineLeaseFinishDeletesAndMigrationNeverBackfills) {
     RuleEvaluationRepository repository(main_);

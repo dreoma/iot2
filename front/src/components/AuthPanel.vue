@@ -147,10 +147,9 @@ async function submit() {
 </script>
 
 <template>
-  <main class="auth-page">
-    <section class="auth-story">
-      <h1>Платформа управления <span>IoT-устройствами</span></h1>
-    </section>
+  <main class="auth-page" :class="{ 'auth-page--registering': registering }">
+    <h1 class="auth-platform-title">Платформа управления <span>IoT-устройствами</span></h1>
+    <div class="auth-story" aria-hidden="true"></div>
     <section class="auth-form-card" aria-labelledby="auth-title">
       <div class="auth-form-body">
       <div class="tabs auth-tabs" aria-label="Доступ к аккаунту">

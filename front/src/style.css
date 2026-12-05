@@ -143,14 +143,15 @@ code { overflow-wrap: anywhere; }
 .rule-expression > span, .condition-preview > span { color: var(--muted); }
 .rule-message { display: flex; align-items: baseline; gap: 12px; color: var(--muted); font-size: .875rem; margin-top: 12px; overflow-wrap: anywhere; }
 .rule-message > span { color: var(--muted); font-size: .75rem; }
+.rule-interval { margin-top: 8px; }
 .rule-actions { display: flex; align-items: center; gap: 5px; border-top: 1px dashed var(--line); padding-top: 7px; margin-top: 18px; }
 .rule-actions .subtle { flex: 1; font-size: .75rem; }
 .danger { color: #f0a2bc; }
 .delete-confirm { display: flex; align-items: center; gap: 10px; border-top: 1px solid #5c3045; padding: 10px 0; margin-top: 16px; font-size: .8125rem; color: #e9a9bf; }
 .delete-confirm > span { margin-right: auto; }
-.auth-page { max-width: 1260px; margin: auto; padding: 52px clamp(22px, 4vw, 60px); min-height: calc(100dvh - var(--shell)); display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: clamp(35px, 7vw, 110px); }
-.auth-story h1 { font-size: clamp(2.2rem, 3.7vw, 3.4rem); letter-spacing: -.07em; line-height: 1.25; margin: 20px 0; }
-.auth-story h1 > span { color: var(--accent); }
+.auth-page { --auth-padding-inline: clamp(22px, 4vw, 60px); position: relative; max-width: 1260px; margin: auto; padding: 52px var(--auth-padding-inline); min-height: calc(100dvh - var(--shell)); display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: clamp(35px, 7vw, 110px); }
+.auth-platform-title { position: absolute; inset-block-start: 12px; inset-inline-start: var(--auth-padding-inline); max-inline-size: calc(50% - var(--auth-padding-inline)); font-size: clamp(2.2rem, 3.7vw, 3.4rem); letter-spacing: -.07em; line-height: 1.25; }
+.auth-platform-title > span { display: block; color: var(--accent); }
 .auth-form-card { width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 15px 70px #0004; }
 .auth-form-body { padding: 30px; }
 .auth-tabs { margin-bottom: 25px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
@@ -241,8 +242,8 @@ code { overflow-wrap: anywhere; }
   .sidebar.is-open { display: flex; }
   .drawer-overlay { display: block; position: fixed; inset: var(--shell) 0 0; background: #000b; border: 0; padding: 0; z-index: 5; }
   .dashboard { padding: 22px; }
-  .auth-page { gap: 30px; padding: 38px 25px; }
-  .auth-story h1 { font-size: 2.15rem; }
+  .auth-page { --auth-padding-inline: 25px; gap: 30px; padding-block: 38px; }
+  .auth-platform-title { font-size: 2.15rem; }
   .auth-form-body { padding: 23px; }
 }
 @media (max-width: 600px) {
@@ -282,8 +283,9 @@ code { overflow-wrap: anywhere; }
   .rules-toolbar .inline-field { width: 100%; }
   .rules-toolbar > .subtle { font-size: .75rem; }
   .rule-message { font-size: .8125rem; }
-  .auth-page { grid-template-columns: 1fr; gap: 20px; padding: 22px 18px 40px; min-height: auto; }
-  .auth-story h1 { font-size: 2rem; line-height: 1.2; margin: 13px 0; }
+  .auth-page { --auth-padding-inline: 18px; grid-template-columns: 1fr; gap: 20px; padding-block: 22px 40px; min-height: auto; }
+  .auth-platform-title { inset-block-start: 2px; max-inline-size: calc(100% - 2 * var(--auth-padding-inline)); font-size: clamp(1rem, 3.6vw, 1.25rem); letter-spacing: -.025em; line-height: 1.1; }
+  .auth-platform-title > span { display: inline; }
   .auth-form-body { padding: 25px 20px; }
   .auth-form-card h2 { font-size: 1.35rem; }
   .dialog { padding: 20px 17px; max-height: calc(100dvh - 28px); width: calc(100vw - 24px); }
@@ -305,7 +307,7 @@ code { overflow-wrap: anywhere; }
 
 
 .overview-heading {
-  min-height: 180px;
+  min-height: 208px;
   padding: clamp(20px, 4vw, 36px);
   display: grid;
   align-content: center;
@@ -314,8 +316,8 @@ code { overflow-wrap: anywhere; }
   margin-bottom: 20px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: linear-gradient(90deg, #101011 27%, transparent 85%),
-    url('./assets/presentation-glass.png') center right / auto 210% no-repeat, #101011;
+  background: linear-gradient(90deg, #101011 30%, #101011b3 52%, transparent 78%),
+    url('./assets/iot-sensor.webp') right center / auto 116% no-repeat, #101011;
 }
 .overview-heading h1 { font-size: clamp(2rem, 4.5vw, 3.25rem); color: var(--accent); letter-spacing: -.05em; }
 .stat > span { color: var(--muted); font-size: .875rem; }
@@ -327,13 +329,11 @@ code { overflow-wrap: anywhere; }
 .terminal-panel, .payload-preview { overflow: hidden; }
 .auth-story {
   min-height: 420px;
-  display: grid;
-  align-content: start;
-  padding: 26px 0;
-  background: linear-gradient(175deg, #0b0b0c 8%, #0b0b0c00 78%),
-    url('./assets/presentation-glass.png') bottom right / auto 90% no-repeat;
+  background: linear-gradient(180deg, #0b0b0c 25%, #0b0b0c00 72%),
+    linear-gradient(90deg, #0b0b0c, #0b0b0c00 64%),
+    url('./assets/iot-sensor.webp') right bottom / auto 80% no-repeat;
 }
-.auth-story h1 > span { display: block; }
+.auth-page--registering .auth-story { align-self: start; }
 .telemetry-chart {
   padding: clamp(14px, 3vw, 24px);
   border: 1px solid var(--line);
@@ -353,8 +353,16 @@ code { overflow-wrap: anywhere; }
 .chart-dates time + time { text-align: right; }
 .chart-body input[type="range"] { display: block; width: 100%; margin: 14px 0 0; accent-color: var(--accent); cursor: pointer; }
 @media (max-width: 600px) {
-  .overview-heading { min-height: 150px; background-size: auto, auto 150%, auto; }
-  .auth-story { min-height: 112px; padding: 4px 0; background-size: auto, auto 160%; }
+  .overview-heading {
+    min-height: 170px;
+    background-image: linear-gradient(90deg, #101011 12%, #101011b3 50%, #10101138 90%), url('./assets/iot-sensor.webp');
+    background-size: auto, auto 100%;
+  }
+  .auth-story {
+    min-height: 132px;
+    background: linear-gradient(90deg, #0b0b0c 18%, #0b0b0cc7 50%, #0b0b0c45),
+      url('./assets/iot-sensor.webp') right center / auto 100% no-repeat;
+  }
   .chart-heading { align-items: start; }
   .chart-heading select { max-width: min(185px, 52vw); }
 }
