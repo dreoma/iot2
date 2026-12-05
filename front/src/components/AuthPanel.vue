@@ -147,7 +147,7 @@ async function submit() {
 </script>
 
 <template>
-  <main class="auth-page">
+  <main class="auth-page" :class="{ 'auth-page--registering': registering }">
     <section class="auth-story">
       <h1>Платформа управления <span>IoT-устройствами</span></h1>
     </section>

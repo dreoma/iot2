@@ -143,6 +143,7 @@ code { overflow-wrap: anywhere; }
 .rule-expression > span, .condition-preview > span { color: var(--muted); }
 .rule-message { display: flex; align-items: baseline; gap: 12px; color: var(--muted); font-size: .875rem; margin-top: 12px; overflow-wrap: anywhere; }
 .rule-message > span { color: var(--muted); font-size: .75rem; }
+.rule-interval { margin-top: 8px; }
 .rule-actions { display: flex; align-items: center; gap: 5px; border-top: 1px dashed var(--line); padding-top: 7px; margin-top: 18px; }
 .rule-actions .subtle { flex: 1; font-size: .75rem; }
 .danger { color: #f0a2bc; }
@@ -305,7 +306,7 @@ code { overflow-wrap: anywhere; }
 
 
 .overview-heading {
-  min-height: 180px;
+  min-height: 208px;
   padding: clamp(20px, 4vw, 36px);
   display: grid;
   align-content: center;
@@ -314,8 +315,8 @@ code { overflow-wrap: anywhere; }
   margin-bottom: 20px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: linear-gradient(90deg, #101011 27%, transparent 85%),
-    url('./assets/presentation-glass.png') center right / auto 210% no-repeat, #101011;
+  background: linear-gradient(90deg, #101011 30%, #101011b3 52%, transparent 78%),
+    url('./assets/iot-sensor.webp') right center / auto 116% no-repeat, #101011;
 }
 .overview-heading h1 { font-size: clamp(2rem, 4.5vw, 3.25rem); color: var(--accent); letter-spacing: -.05em; }
 .stat > span { color: var(--muted); font-size: .875rem; }
@@ -330,10 +331,13 @@ code { overflow-wrap: anywhere; }
   display: grid;
   align-content: start;
   padding: 26px 0;
-  background: linear-gradient(175deg, #0b0b0c 8%, #0b0b0c00 78%),
-    url('./assets/presentation-glass.png') bottom right / auto 90% no-repeat;
+  background: linear-gradient(180deg, #0b0b0c 25%, #0b0b0c00 72%),
+    linear-gradient(90deg, #0b0b0c, #0b0b0c00 64%),
+    url('./assets/iot-sensor.webp') right bottom / auto 80% no-repeat;
 }
 .auth-story h1 > span { display: block; }
+.auth-page--registering .auth-story { align-self: start; padding-top: 0; }
+.auth-page--registering .auth-story h1 { margin-top: 0; }
 .telemetry-chart {
   padding: clamp(14px, 3vw, 24px);
   border: 1px solid var(--line);
@@ -353,8 +357,17 @@ code { overflow-wrap: anywhere; }
 .chart-dates time + time { text-align: right; }
 .chart-body input[type="range"] { display: block; width: 100%; margin: 14px 0 0; accent-color: var(--accent); cursor: pointer; }
 @media (max-width: 600px) {
-  .overview-heading { min-height: 150px; background-size: auto, auto 150%, auto; }
-  .auth-story { min-height: 112px; padding: 4px 0; background-size: auto, auto 160%; }
+  .overview-heading {
+    min-height: 170px;
+    background-image: linear-gradient(90deg, #101011 12%, #101011b3 50%, #10101138 90%), url('./assets/iot-sensor.webp');
+    background-size: auto, auto 100%;
+  }
+  .auth-story {
+    min-height: 132px;
+    padding: 4px 0;
+    background: linear-gradient(90deg, #0b0b0c 18%, #0b0b0cc7 50%, #0b0b0c45),
+      url('./assets/iot-sensor.webp') right center / auto 100% no-repeat;
+  }
   .chart-heading { align-items: start; }
   .chart-heading select { max-width: min(185px, 52vw); }
 }

@@ -51,10 +51,11 @@ class OutboxTest : public testing::Test
         db_->setTimeout(5);
         migrationDb_ = drogon::orm::DbClient::newPgClient(connection_, 1);
         migrationDb_->setTimeout(5);
-        // These three migrations contain only ordinary semicolon-delimited SQL.
+        // These migrations contain only ordinary semicolon-delimited SQL.
         migrate("iot-core/db/rules.sql");
         migrate("iot-core/db/notification_context.sql");
         migrate("iot-core/db/notification_delivery.sql");
+        migrate("iot-core/db/rule_notification_interval.sql");
         db_->execSqlSync("CREATE TABLE devices(id bigint PRIMARY KEY, notifications_enabled boolean)");
         db_->execSqlSync("CREATE TABLE user_devices(device_id bigint PRIMARY KEY, user_id bigint)");
         db_->execSqlSync("INSERT INTO devices VALUES(1,true)");

@@ -45,6 +45,7 @@ services:
       - ./iot-core/db/telemetry_replay.sql:/migrations/telemetry_replay.sql:ro
       - ./iot-core/db/notification_context.sql:/migrations/notification_context.sql:ro
       - ./iot-core/db/notification_delivery.sql:/migrations/notification_delivery.sql:ro
+      - ./iot-core/db/rule_notification_interval.sql:/migrations/rule_notification_interval.sql:ro
       - ./iot-core/db/user_auth.sql:/migrations/user_auth.sql:ro
       - ./iot-core/db/telegram_registration.sql:/migrations/telegram_registration.sql:ro
       - ./iot-core/db/timescaledb.sql:/migrations/timescaledb.sql:ro
@@ -62,7 +63,8 @@ services:
           -f /migrations/telemetry_rule_jobs.sql -f /migrations/timescaledb.sql
         export PGPASSWORD="$$IOT_RULES_DB_PASSWORD"
         psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 \
-          -f /migrations/notification_context.sql -f /migrations/notification_delivery.sql
+          -f /migrations/notification_context.sql -f /migrations/notification_delivery.sql \
+          -f /migrations/rule_notification_interval.sql
 
   iot-core:
     build:

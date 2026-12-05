@@ -28,6 +28,11 @@ bool valid(const Json::Value &v)
         !v["operator"].isString() || !operators.count(v["operator"].asString()) ||
         !v["message"].isString() || v["message"].asString().empty() || v["message"].asString().size() > 2000 ||
         (v.isMember("enabled") && !v["enabled"].isBool())) return false;
+    if (v.isMember("notification_interval_seconds"))
+    {
+        const auto &interval = v["notification_interval_seconds"];
+        if (!interval.isInt() || interval.asInt() < 0 || interval.asInt() > 604800) return false;
+    }
     if (v["operator"] != "changed" || v.isMember("threshold"))
         if (!v["threshold"].isNumeric() || !std::isfinite(v["threshold"].asDouble())) return false;
     return v["operator"] != "delta" || v["threshold"].asDouble() > 0;
@@ -52,7 +57,8 @@ void save(long long id, const HttpRequestPtr &request, Callback done)
     const auto body = request->getJsonObject();
     if (!body || !valid(*body))
     {
-        error(done, k400BadRequest, "required: device_id, field, operator, threshold (except changed), message; optional: enabled");
+        error(done, k400BadRequest, "required: device_id, field, operator, threshold (except changed), message; "
+              "optional: enabled, notification_interval_seconds (0 to 604800)");
         return;
     }
     const auto rule = *body;

@@ -34,7 +34,10 @@ bool RuleEngine::matches(const Json::Value &rule,
         return numericPrevious &&
                std::abs(current[field].asDouble() - previous[field].asDouble()) >= threshold;
 
-    // Пороговое правило срабатывает при входе в условие, а не на каждом пакете.
+    // В интервальном режиме каждый пакет с нарушением может создать предупреждение.
+    if (rule.get("notification_interval_seconds", 0).asInt() > 0)
+        return compare(current[field].asDouble(), threshold, op);
+
     return compare(current[field].asDouble(), threshold, op) &&
            (!numericPrevious || !compare(previous[field].asDouble(), threshold, op));
 }
