@@ -43,15 +43,20 @@ bool init()
 
 bool validPasswordInput(const Json::Value &value)
 {
-    if (!value.isString())
-        return false;
-    const auto password = value.asString();
-    return !password.empty() && password.size() <= 256;
+    return value.isString() && !value.asString().empty();
 }
 
 bool validNewPassword(const Json::Value &value)
 {
-    return validPasswordInput(value) && value.asString().size() >= 15;
+    if (!value.isString())
+        return false;
+
+    const auto password = value.asString();
+    // In UTF-8, continuation bytes belong to the preceding code point.
+    const auto characters = std::count_if(password.begin(), password.end(), [](unsigned char byte) {
+        return (byte & 0xC0) != 0x80;
+    });
+    return characters >= 15;
 }
 
 std::string hashPassword(const std::string &password)

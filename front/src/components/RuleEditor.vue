@@ -65,7 +65,7 @@ defineExpose({ open, close: () => dialog.value?.close() })
 <template>
   <dialog ref="dialog" class="dialog rule-dialog" aria-labelledby="rule-editor-title" @cancel="busy && $event.preventDefault()">
     <form class="form-stack" @submit.prevent="save">
-      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'НАСТРОИМ МАГИЮ' : 'НЕМНОГО АВТОМАТИЗАЦИИ' }}</p><h2 id="rule-editor-title">{{ editing ? 'Изменить правило' : 'Новое правило' }}</h2></div><button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
+      <div class="dialog-heading"><div><h2 id="rule-editor-title">{{ editing ? 'Изменить правило' : 'Новое правило' }}</h2></div><button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
       <p class="form-intro">Когда условие выполнится, отправим уведомление в подключённые каналы.</p>
       <label class="field"><span>Устройство</span><select v-model="deviceId" required :disabled="busy" @change="changeDevice"><option v-for="item in devices" :key="item.id" :value="item.id">{{ item.name }} · #{{ item.id }}</option></select></label>
       <div class="condition-builder">
@@ -73,7 +73,7 @@ defineExpose({ open, close: () => dialog.value?.close() })
         <label class="field"><span>Поле телеметрии</span><input v-model="field" list="rule-fields" placeholder="temperature" maxlength="100" required :disabled="busy" /><datalist id="rule-fields"><option v-for="item in fields" :key="item.name" :value="item.name">{{ item.type }} {{ item.unit }}</option></datalist><small v-if="!fields.length">Введите ключ из JSON, который отправляет устройство.</small></label>
         <div class="form-columns condition-values"><label class="field"><span>Условие</span><select v-model="operator" :disabled="busy"><option v-for="op in allowedOperators" :key="op.id" :value="op.id">{{ op.label }} {{ op.id === 'changed' ? '' : `(${op.symbol})` }}</option></select></label>
           <label v-if="operator !== 'changed'" class="field"><span>{{ operator === 'delta' ? 'Величина изменения' : 'Порог' }}</span><input v-model="threshold" type="number" step="any" :min="operator === 'delta' ? 0.000001 : undefined" required :disabled="busy" /></label></div>
-        <div class="condition-preview"><span>if</span> {{ preview }} <span>then notify()</span></div>
+        <div class="condition-preview">{{ preview }}</div>
         <p class="subtle">{{ operator === 'changed' ? 'Срабатывает при изменении значения между двумя измерениями.' : operator === 'delta' ? 'Срабатывает, если разница между измерениями достигает указанного значения.' : 'Срабатывает при переходе через порог. Повторные значения не дублируют уведомление.' }}</p>
       </div>
       <label class="field"><span>Текст уведомления</span><textarea v-model="message" placeholder="Температура в серверной выше нормы" rows="3" maxlength="2000" required :disabled="busy"></textarea></label>
