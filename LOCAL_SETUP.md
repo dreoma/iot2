@@ -182,6 +182,24 @@ docker compose up -d --force-recreate iot-core
 docker compose restart core-tls
 ```
 
+### Отправка через Gmail
+
+Включите двухэтапную аутентификацию для аккаунта отправителя и создайте
+[пароль приложения Google](https://myaccount.google.com/apppasswords). Впишите
+адрес этого аккаунта в `IOT_SMTP_USER` и `IOT_SMTP_FROM`, а пароль приложения
+сохраните в `IOT_SMTP_PASSWORD` без пробелов.
+
+```dotenv
+IOT_SMTP_URL=smtps://smtp.gmail.com:465
+IOT_SMTP_USER=your-account@gmail.com
+IOT_SMTP_PASSWORD=пароль_приложения
+IOT_SMTP_FROM=your-account@gmail.com
+```
+
+После пересоздания ядра проверьте доставку на новом срабатывании правила.
+Gmail отправляет письмо с адреса платформы на почту, указанную владельцем
+устройства при регистрации.
+
 Правила, их API и формат события описаны в `iot-core/RULES.md`.
 
 ## 8. Проверить тестами без реальных рассылок

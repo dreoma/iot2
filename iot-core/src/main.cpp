@@ -25,7 +25,7 @@ int main(int argc, char **argv)
         std::string password;
         if (!std::getline(std::cin, password) || !auth::validNewPassword(Json::Value(password)))
         {
-            std::cerr << "Password must contain 15 to 256 bytes\n";
+            std::cerr << "Password must contain at least 15 characters\n";
             return 1;
         }
         const auto hash = auth::hashPassword(password);

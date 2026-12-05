@@ -9,15 +9,15 @@ import DeviceGlyph from './components/DeviceGlyph.vue'
 import DeviceEditor from './components/DeviceEditor.vue'
 import RuleEditor from './components/RuleEditor.vue'
 import RuleList from './components/RuleList.vue'
-import AnimeCompanions from './components/AnimeCompanions.vue'
+import TelemetryChart from './components/TelemetryChart.vue'
 import ReadingTable from './components/ReadingTable.vue'
 import Icon from './components/Icon.vue'
 
 const nav = [
-  { id: 'overview', label: 'Обзор', command: './overview', icon: 'grid' },
-  { id: 'devices', label: 'Устройства', command: './devices', icon: 'devices' },
-  { id: 'rules', label: 'Правила', command: './rules', icon: 'rules' },
-  { id: 'telemetry', label: 'Телеметрия', command: './telemetry', icon: 'activity' },
+  { id: 'overview', label: 'Обзор', icon: 'grid' },
+  { id: 'devices', label: 'Устройства', icon: 'devices' },
+  { id: 'rules', label: 'Правила', icon: 'rules' },
+  { id: 'telemetry', label: 'Телеметрия', icon: 'activity' },
 ]
 const filters = [{ id: 'all', label: 'Все устройства' }, { id: 'with-data', label: 'С данными' }, { id: 'empty', label: 'Ожидают данные' }]
 const token = ref(session.read())
@@ -45,9 +45,7 @@ const ruleEditor = ref(null)
 let poll, toastTimeout
 let revision = 0
 
-const telemetryCount = computed(() => devices.value.filter((d) => d.telemetry?.length).length)
 const activeRules = computed(() => rules.value.filter((r) => r.enabled).length)
-const lastReading = computed(() => devices.value.map((d) => d.telemetry?.[0]?.received_at).filter((t) => Number.isFinite(timestamp(t))).sort((a, b) => timestamp(b) - timestamp(a))[0])
 const search = computed(() => query.value.trim().toLocaleLowerCase('ru'))
 const matchingDevices = computed(() => devices.value.filter((d) => d.name.toLocaleLowerCase('ru').includes(search.value) || String(d.id) === search.value))
 const visibleDevices = computed(() => matchingDevices.value.filter((d) => filter.value === 'all' || Boolean(d.telemetry?.length) === (filter.value === 'with-data')))
@@ -60,7 +58,6 @@ const filteredRules = computed(() => rules.value.filter((r) => (ruleDevice.value
   (!search.value || `${r.field} ${r.message} ${devices.value.find((d) => d.id === r.device_id)?.name || ''}`.toLocaleLowerCase('ru').includes(search.value))))
 const connection = computed(() => activeDevice.value ? connectionFor(activeDevice.value) : null)
 const title = computed(() => nav.find((item) => item.id === view.value)?.label || 'Обзор')
-const initial = computed(() => profile.value?.mail?.[0]?.toUpperCase() || '_')
 
 function navigate(page) {
   view.value = page; selectedId.value = null; query.value = ''; filter.value = 'all'; drawer.value = false
@@ -163,54 +160,82 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
 <template>
   <header class="topbar">
     <div class="brand-row"><button v-if="token" class="icon-button menu-button" type="button" aria-label="Меню" :aria-expanded="drawer" aria-controls="navigation" @click="drawer = !drawer"><Icon name="menu" /></button>
-      <a class="brand" href="/app/" @click.prevent="navigate('overview')"><span class="brand-mark"><Icon name="sparkles" :size="25" /></span><span>i/o <strong>studio</strong><span class="brand-cursor">✦</span></span></a></div>
-    <div v-if="token" class="topbar-search"><label class="search"><Icon name="search" :size="18" /><input v-model="query" type="search" :placeholder="view === 'rules' ? 'Поиск правил и устройств' : 'Поиск устройств'" aria-label="Поиск" @input="selectedId = null" /><kbd>⌘ K</kbd></label></div>
-    <span v-else class="topbar-version">YOUR LITTLE IOT UNIVERSE <span>✦ ANIME EDITION</span></span>
-    <div v-if="token" class="topbar-account"><span class="account-name">{{ profile?.mail || 'Загрузка…' }}</span><span class="avatar" aria-hidden="true">{{ initial }}</span><button class="icon-button" type="button" aria-label="Выйти" title="Выйти" :disabled="logoutBusy" @click="logout"><Icon name="logout" :size="18" /></button></div>
+      <a class="brand" href="/app/" @click.prevent="navigate('overview')"><span class="brand-mark"><Icon name="activity" :size="19" /></span><span>iot-platform</span></a></div>
+    <div v-if="token" class="topbar-search"><label class="search"><Icon name="search" :size="18" /><input v-model="query" type="search" :placeholder="view === 'rules' ? 'Поиск правил и устройств' : 'Поиск устройств'" aria-label="Поиск" @input="selectedId = null" /></label></div>
+    <div v-if="token" class="topbar-account"><span class="account-name">{{ profile?.mail || 'Загрузка…' }}</span><button class="icon-button" type="button" aria-label="Выйти" title="Выйти" :disabled="logoutBusy" @click="logout"><Icon name="logout" :size="18" /></button></div>
   </header>
   <AuthPanel v-if="!token" @signed-in="signedIn" />
   <div v-else class="workspace">
     <button v-if="drawer" type="button" class="drawer-overlay" aria-label="Закрыть меню" @click="drawer = false"></button>
     <aside class="sidebar" :class="{ 'is-open': drawer }">
-      <div><p class="rail-label">ТВОЯ ВСЕЛЕННАЯ</p><nav id="navigation" aria-label="Разделы"><button v-for="item in nav" :key="item.id" class="nav-item" type="button" :aria-current="view === item.id ? 'page' : undefined" @click="navigate(item.id)"><Icon :name="item.icon" :size="18" /><span>{{ item.label }}</span><span v-if="item.id === 'devices'" class="nav-count">{{ devices.length }}</span><span v-if="item.id === 'rules' && rulesReady" class="nav-count">{{ rules.length }}</span></button></nav>
-        <div class="rail-note"><AnimeCompanions variant="rail" /><div class="rail-club-title">Твой маленький tech-клуб <span>✧</span></div><p>Большие идеи начинаются<br />с маленьких устройств.</p></div></div>
-      <div class="sidebar-bottom"><div class="system-status"><span class="status-square" :class="{ connected: updatedAt && !syncError }"></span><span>{{ syncError ? 'Нет связи с API' : updatedAt ? 'API подключён' : 'Подключение к API' }}</span></div><p>Обновление каждые 15 сек.</p><div class="sidebar-account"><span class="avatar">{{ initial }}</span><div><strong>Личный кабинет</strong><small :title="profile?.mail">{{ profile?.mail }}</small></div></div></div>
+      <nav id="navigation" aria-label="Разделы">
+        <button v-for="item in nav" :key="item.id" class="nav-item" type="button"
+          :aria-current="view === item.id ? 'page' : undefined" @click="navigate(item.id)">
+          <Icon :name="item.icon" :size="18" />{{ item.label }}
+        </button>
+      </nav>
     </aside>
     <main class="dashboard"><div class="content">
-      <div class="breadcrumb"><span>I/O Studio</span><span>/</span><span>{{ title }}</span><template v-if="activeDevice"><span>/</span><strong>{{ activeDevice.name }}</strong></template><span class="breadcrumb-state">{{ loading ? 'Обновляем…' : syncError ? 'Нет связи' : updatedAt ? 'Всё актуально' : 'Подключаемся…' }}</span></div>
       <p v-if="accountError" class="message error" role="alert">{{ accountError }}</p>
       <div v-if="syncError" class="message error status-banner" role="alert"><span>{{ syncError }}</span><button class="text-button" type="button" @click="refresh">Повторить</button></div>
       <template v-if="selectedId !== null">
-        <button type="button" class="text-button back-button" @click="selectedId = null">Все устройства</button>
+        <button type="button" class="text-button back-button" @click="selectedId = null">← {{ title }}</button>
         <template v-if="activeDevice">
-          <div class="page-heading"><div><p class="eyebrow">DEVICE_{{ String(activeDevice.id).padStart(3, '0') }} / {{ protocolFor(activeDevice).label }}</p><div class="device-detail-identity"><DeviceGlyph :device="activeDevice" /><h1>{{ activeDevice.name }}<span class="heading-cursor">✧</span></h1></div><p>Ваши данные, подключение и правила устройства.</p></div><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)"><Icon name="settings" :size="17" />Настроить</button></div>
-          <div class="tabs detail-tabs" aria-label="Разделы устройства"><button type="button" :aria-pressed="detailTab === 'monitor'" @click="detailTab = 'monitor'">Мониторинг</button><button type="button" :aria-pressed="detailTab === 'connection'" @click="detailTab = 'connection'">Подключение и поля</button><button type="button" :aria-pressed="detailTab === 'rules'" @click="detailTab = 'rules'">Правила <span class="tab-count">{{ deviceRules.length }}</span></button></div>
+          <div class="page-heading">
+            <div class="device-detail-identity"><DeviceGlyph :device="activeDevice" /><h1>{{ activeDevice.name }}</h1></div>
+            <button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)"><Icon name="settings" :size="17" />Настроить</button>
+          </div>
+          <div class="tabs detail-tabs" aria-label="Разделы устройства"><button type="button" :aria-pressed="detailTab === 'monitor'" @click="detailTab = 'monitor'">Мониторинг</button><button type="button" :aria-pressed="detailTab === 'connection'" @click="detailTab = 'connection'">Подключение и поля</button><button type="button" :aria-pressed="detailTab === 'rules'" @click="detailTab = 'rules'">Правила</button></div>
           <template v-if="detailTab === 'monitor'">
-            <div class="section-heading"><h2>Последнее измерение</h2><span class="subtle">{{ displayDate(activeReading?.received_at) }}</span></div>
-            <div v-if="metrics.length" class="metric-grid"><article v-for="metric in metrics" :key="metric.key" class="metric-card"><span class="mono-label">{{ metric.key }}</span><strong>{{ displayValue(metric.value) }}<small>{{ metric.unit }}</small></strong><span class="subtle">{{ fieldLabel(metric.key) }}</span></article></div>
-            <div v-else class="empty-state compact"><Icon name="planet" :size="36" /><h3>Ожидаем сигнал</h3><p>Подключите устройство и отправьте первое измерение.</p><button type="button" class="button secondary" @click="detailTab = 'connection'">Как подключить</button></div>
-            <section v-if="activeReading" class="detail-section"><div class="section-heading"><h2>История измерений</h2><span class="mono-label">LAST 30</span></div><ReadingTable :readings="activeDevice.telemetry.slice(0, 30)" /></section>
+            <div class="section-heading"><h2>Последнее измерение</h2><span v-if="activeReading" class="subtle">{{ displayDate(activeReading.received_at) }}</span></div>
+            <div v-if="metrics.length" class="metric-grid"><article v-for="metric in metrics" :key="metric.key" class="metric-card"><span class="subtle">{{ fieldLabel(metric.key) }}</span><strong>{{ displayValue(metric.value) }}<small>{{ metric.unit }}</small></strong></article></div>
+            <p v-else-if="activeReading" class="subtle">Нет показателей для сводки.</p>
+            <div v-else class="empty-state compact"><h3>Показаний пока нет</h3><p>Подключите устройство и отправьте первое измерение.</p><button type="button" class="button secondary" @click="detailTab = 'connection'">Как подключить</button></div>
+            <TelemetryChart v-if="activeReading" :key="activeDevice.id" :readings="activeDevice.telemetry" :fields="activeDevice.telemetry_fields" />
+            <details v-if="activeReading" class="detail-section payload-preview">
+              <summary>Таблица измерений</summary>
+              <ReadingTable :readings="activeDevice.telemetry.slice(0, 30)" />
+            </details>
           </template>
           <template v-else-if="detailTab === 'connection'">
-            <div class="connection-grid"><section class="terminal-panel"><div class="panel-header"><span>Подключение</span><span class="mono-label">{{ protocolFor(activeDevice).label }}</span></div><div class="panel-body"><h2>Подключение устройства</h2><p class="form-intro">{{ protocolFor(activeDevice).detail }}</p><div class="endpoint-line"><span>POST</span><code>{{ connection.url }}</code></div><p v-if="activeDevice.api_protocol === 'https-encrypted'" class="subtle">Зашифруйте JSON с device_id и data с общим ключом AES-256-GCM. В API отправляется Base64-пакет в поле payload.</p><p v-else class="subtle">Отправляйте JSON с ID устройства и объектом data. Адаптер зашифрует данные и передаст их в Core.</p></div><div class="code-heading"><span>Пример запроса</span><button type="button" class="text-button" @click="copyConnection"><Icon name="copy" :size="15" />Копировать</button></div><pre class="code-block">{{ connection.command }}</pre></section>
-              <section class="terminal-panel"><div class="panel-header"><span>Схема данных</span><span class="mono-label">{{ activeDevice.telemetry_fields?.length || 0 }} FIELDS</span></div><div class="panel-body"><h2>Принимаемые поля</h2><div v-if="activeDevice.telemetry_fields?.length" class="field-definitions"><div v-for="field in activeDevice.telemetry_fields" :key="field.name"><code>{{ field.name }}</code><span>{{ fieldTypes.find((t) => t.id === field.type)?.label }} {{ field.unit }}</span><small>{{ field.required === false ? 'Необязательное' : 'Обязательное' }}</small></div></div><p v-else class="form-intro">Схема свободная. Устройство может отправлять любые поля в объекте data.</p><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)">Изменить поля</button></div></section></div>
+            <div class="connection-grid"><section class="terminal-panel"><div class="panel-header"><span>Подключение</span><span class="mono-label">{{ protocolFor(activeDevice).label }}</span></div><div class="panel-body"><h2>Подключение устройства</h2><p class="form-intro">{{ protocolFor(activeDevice).detail }}</p><div class="endpoint-line"><span>POST</span><code>{{ connection.url }}</code></div><p v-if="activeDevice.api_protocol === 'https-encrypted'" class="subtle">Зашифруйте JSON с device_id и data с общим ключом AES-256-GCM. В API отправляется Base64-пакет в поле payload.</p><p v-else class="subtle">Отправляйте JSON с ID устройства и объектом data. Адаптер зашифрует данные и передаст их в Core.</p><details v-if="activeDevice.api_protocol !== 'https-encrypted'" class="payload-preview"><summary>Подключение с того же хоста</summary><p class="subtle">Локальный адрес адаптера <code>http://127.0.0.1:8081/telemetry</code>.</p></details></div><div class="code-heading"><span>Пример запроса</span><button type="button" class="text-button" @click="copyConnection"><Icon name="copy" :size="15" />Копировать</button></div><pre class="code-block">{{ connection.command }}</pre></section>
+              <section class="terminal-panel"><div class="panel-header"><span>Схема данных</span></div><div class="panel-body"><h2>Принимаемые поля</h2><div v-if="activeDevice.telemetry_fields?.length" class="field-definitions"><div v-for="field in activeDevice.telemetry_fields" :key="field.name"><code>{{ field.name }}</code><span>{{ fieldTypes.find((t) => t.id === field.type)?.label }} {{ field.unit }}</span><small>{{ field.required === false ? 'Необязательное' : 'Обязательное' }}</small></div></div><p v-else class="form-intro">Схема свободная. Устройство может отправлять любые поля в объекте data.</p><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)">Изменить поля</button></div></section></div>
           </template>
-          <template v-else><div class="section-heading"><div><h2>Правила устройства</h2><p class="subtle">{{ activeDevice.notifications_enabled ? 'Уведомления разрешены' : 'Уведомления отключены в настройках устройства' }}</p></div><button type="button" class="button primary" @click="showRule(activeDevice)">+ Создать правило</button></div><p v-if="ruleError" class="message error" role="alert">{{ ruleError }}</p><RuleList v-if="deviceRules.length" :rules="deviceRules" :devices="devices" :busy-id="ruleBusy" @edit="editRule" @toggle="mutateRule" @remove="mutateRule($event, true)" /><div v-else-if="!ruleError" class="empty-state"><AnimeCompanions variant="empty" /><h3>У этого устройства пока нет правил</h3><p>Выберите поле и условие, чтобы получать нужные уведомления.</p><button type="button" class="button primary" @click="showRule(activeDevice)">+ Первое правило</button></div></template>
+          <template v-else><div class="section-heading"><div><h2>Правила устройства</h2><p class="subtle">{{ activeDevice.notifications_enabled ? 'Уведомления разрешены' : 'Уведомления отключены в настройках устройства' }}</p></div><button type="button" class="button primary" @click="showRule(activeDevice)">+ Создать правило</button></div><p v-if="ruleError" class="message error" role="alert">{{ ruleError }}</p><RuleList v-if="deviceRules.length" :rules="deviceRules" :devices="devices" :busy-id="ruleBusy" @edit="editRule" @toggle="mutateRule" @remove="mutateRule($event, true)" /><div v-else-if="!ruleError" class="empty-state"><h3>У этого устройства пока нет правил</h3><p>Выберите поле и условие, чтобы получать нужные уведомления.</p></div></template>
         </template><p v-else class="message">Устройство больше недоступно. Обновите список.</p>
       </template>
       <template v-else>
-        <div v-if="view === 'overview'" class="anime-hero"><div class="hero-copy"><p class="eyebrow"><Icon name="sparkles" :size="15" /> ТВОЯ IoT-ВСЕЛЕННАЯ</p><h1>Маленькие устройства.<br /><span>Большие возможности.</span></h1><p>Собери свою команду устройств, наблюдай за данными<br class="desktop-break" /> и доверь рутину умным правилам.</p><div class="hero-actions"><button type="button" class="button primary" @click="deviceEditor.open()"><Icon name="plus" :size="18" />Подключить устройство</button><span class="hero-note">Немного магии. Много технологий.</span></div></div><AnimeCompanions /><span class="hero-corner-star" aria-hidden="true">✧</span></div>
-        <div v-else class="page-heading"><div><p class="eyebrow">{{ view === 'devices' ? 'ТВОЯ КОМАНДА' : view === 'rules' ? 'МАГИЯ АВТОМАТИЗАЦИИ' : 'ПУЛЬС УСТРОЙСТВ' }}</p><h1>{{ title }}<span class="heading-cursor">✧</span></h1><p>{{ view === 'devices' ? 'Все ваши устройства и их подключения.' : view === 'rules' ? 'Задавайте условия. Автоматизируйте реакцию.' : 'Поток измерений ваших устройств.' }}</p></div><button v-if="view === 'rules'" type="button" class="button primary" :disabled="loading && !devices.length" @click="showRule()">+ Создать правило</button><button v-else type="button" class="button primary" @click="deviceEditor.open()">+ Добавить устройство</button></div>
-        <div v-if="view === 'overview'" class="stats"><div class="stat"><span class="mono-label">Твои устройства</span><strong>{{ updatedAt ? String(devices.length).padStart(2, '0') : '--' }}<Icon name="devices" :size="24" /></strong><span class="subtle">{{ telemetryCount }} передают данные</span></div><div class="stat"><span class="mono-label">Активные правила</span><strong>{{ rulesReady ? String(activeRules).padStart(2, '0') : '--' }}<Icon name="rules" :size="24" /></strong><span class="subtle">{{ rulesReady ? `${rules.length} правил создано` : 'Загрузка правил' }}</span></div><div class="stat"><span class="mono-label">Последний сигнал</span><strong class="time-stat">{{ lastReading ? displayDate(lastReading, false) : '--:--:--' }}<Icon name="activity" :size="24" /></strong><span class="subtle">{{ lastReading ? displayDate(lastReading) : 'Ожидание первого измерения' }}</span></div></div>
-        <section v-if="view === 'overview' || view === 'devices'" class="device-section"><div class="section-heading"><div><p class="eyebrow">ТВОЯ КОМАНДА НА СВЯЗИ</p><h2>{{ view === 'overview' ? 'Ваши устройства' : 'Список устройств' }} <span class="section-count">{{ devices.length }}</span></h2></div><button type="button" class="text-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />{{ loading ? 'Синхронизация…' : 'Обновить' }}</button></div>
-          <div class="tabs filter-tabs" aria-label="Фильтр устройств"><button v-for="option in filters" :key="option.id" type="button" :aria-pressed="filter === option.id" @click="filter = option.id">{{ option.label }}</button><span class="filter-trailing">{{ visibleDevices.length }} результатов</span></div>
-          <div v-if="visibleDevices.length" class="device-grid"><DeviceCard v-for="device in visibleDevices" :key="device.id" :device="device" :rule-count="rules.filter((r) => r.device_id === device.id).length" @open="openDevice" /><button v-if="!query && filter === 'all'" type="button" class="add-device-card" @click="deviceEditor.open()"><span class="add-device-symbol"><Icon name="plus" :size="27" /></span><strong>Новое устройство</strong><span>API, поля, подключение</span></button></div>
-          <div v-else-if="loading && !updatedAt" class="empty-state compact" role="status">Загружаем твою команду…</div><div v-else-if="!syncError || updatedAt" class="empty-state"><AnimeCompanions variant="empty" /><h3>{{ devices.length ? 'Совпадений нет' : 'Ваш первый сигнал начинается здесь' }}</h3><p>{{ devices.length ? 'Попробуйте изменить поиск или фильтр.' : 'Добавьте устройство, укажите его поля и выберите API.' }}</p><button v-if="!devices.length" type="button" class="button primary" @click="deviceEditor.open()">+ Добавить устройство</button></div>
+        <div :class="view === 'overview' ? 'overview-heading' : 'page-heading'">
+          <h1>{{ title }}</h1>
+          <button v-if="view === 'rules'" type="button" class="button primary" :disabled="loading && !devices.length" @click="showRule()">+ Создать правило</button>
+          <button v-else-if="view !== 'telemetry'" type="button" class="button primary" @click="deviceEditor.open()">
+            <Icon name="plus" :size="18" />Добавить устройство
+          </button>
+        </div>
+        <div v-if="view === 'overview'" class="stats">
+          <div class="stat"><span>Устройства</span><strong>{{ updatedAt ? devices.length : '—' }}<Icon name="devices" :size="22" /></strong></div>
+          <div class="stat"><span>Активные правила</span><strong>{{ rulesReady ? activeRules : '—' }}<Icon name="rules" :size="22" /></strong></div>
+        </div>
+        <section v-if="view === 'overview' || view === 'devices'" :class="{ 'device-section': view === 'overview' }">
+          <div class="section-heading">
+            <h2 v-if="view === 'overview'">Устройства</h2>
+            <div v-if="devices.length" class="tabs" aria-label="Фильтр устройств">
+              <button v-for="option in filters" :key="option.id" type="button" :aria-pressed="filter === option.id" @click="filter = option.id">{{ option.label }}</button>
+            </div>
+            <button v-if="devices.length" type="button" class="text-button refresh-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />Обновить</button>
+          </div>
+          <div v-if="visibleDevices.length" class="device-grid">
+            <DeviceCard v-for="device in visibleDevices" :key="device.id" :device="device" @open="openDevice" />
+          </div>
+          <div v-else-if="loading && !updatedAt" class="empty-state compact" role="status">Загружаем устройства…</div>
+          <div v-else-if="!syncError || updatedAt" class="empty-state">
+            <h3>{{ devices.length ? 'Устройства не найдены' : 'Устройств пока нет' }}</h3>
+            <p v-if="devices.length">Измените запрос или фильтр.</p>
+          </div>
         </section>
-        <section v-else-if="view === 'rules'" class="rules-section"><div class="rules-toolbar"><label class="field inline-field"><span>Устройство</span><select v-model="ruleDevice"><option value="all">Все устройства</option><option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }}</option></select></label><span class="subtle">{{ filteredRules.length }} правил · {{ activeRules }} включено</span><button type="button" class="text-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />Обновить</button></div><p v-if="ruleError" class="message error" role="alert">{{ ruleError }}</p><RuleList v-if="filteredRules.length" :rules="filteredRules" :devices="devices" :busy-id="ruleBusy" show-device @edit="editRule" @toggle="mutateRule" @remove="mutateRule($event, true)" /><div v-else-if="loading && !rulesReady" class="empty-state compact" role="status">Загружаем правила…</div><div v-else-if="!ruleError" class="empty-state"><AnimeCompanions variant="empty" /><h3>{{ rules.length ? 'Правила не найдены' : 'Добавим немного магии?' }}</h3><p>{{ rules.length ? 'Измените фильтр устройства или поисковый запрос.' : devices.length ? 'Выберите устройство и задайте первое условие.' : 'Сначала подключите устройство, затем добавьте правило.' }}</p><button v-if="!rules.length" type="button" class="button primary" @click="showRule()">+ {{ devices.length ? 'Создать правило' : 'Добавить устройство' }}</button></div></section>
-        <section v-else class="feed-section"><div class="section-heading"><h2>История измерений</h2><button type="button" class="text-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />Обновить</button></div><ReadingTable v-if="readings.length" :readings="readings" show-device @open="openDevice" /><div v-else class="empty-state"><Icon name="planet" :size="45" /><h3>Ожидаем данные</h3><p>{{ query ? 'По этому запросу измерений пока нет.' : 'История появится после первого пакета от устройства.' }}</p></div></section>
+        <section v-else-if="view === 'rules'" class="rules-section"><div class="rules-toolbar"><label class="field inline-field"><span>Устройство</span><select v-model="ruleDevice"><option value="all">Все устройства</option><option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }}</option></select></label><button type="button" class="text-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />Обновить</button></div><p v-if="ruleError" class="message error" role="alert">{{ ruleError }}</p><RuleList v-if="filteredRules.length" :rules="filteredRules" :devices="devices" :busy-id="ruleBusy" show-device @edit="editRule" @toggle="mutateRule" @remove="mutateRule($event, true)" /><div v-else-if="loading && !rulesReady" class="empty-state compact" role="status">Загружаем правила…</div><div v-else-if="!ruleError" class="empty-state"><h3>{{ rules.length ? 'Правила не найдены' : 'Правил пока нет' }}</h3><p>{{ rules.length ? 'Измените фильтр устройства или поисковый запрос.' : devices.length ? 'Выберите устройство и задайте первое условие.' : 'Сначала подключите устройство, затем добавьте правило.' }}</p></div></section>
+        <section v-else class="feed-section"><div class="section-heading"><h2>История измерений</h2><button type="button" class="text-button" :disabled="loading" @click="refresh"><Icon name="refresh" :size="16" />Обновить</button></div><ReadingTable v-if="readings.length" :readings="readings" show-device @open="openDevice" /><div v-else class="empty-state"><h3>Ожидаем данные</h3><p>{{ query ? 'По этому запросу измерений пока нет.' : 'История появится после первого измерения.' }}</p></div></section>
       </template>
-      <footer class="app-footer"><span><Icon name="heart" :size="14" /> Твоя маленькая IoT-вселенная</span><span>{{ updatedAt ? `Синхронизация ${displayDate(updatedAt, false)}` : 'Ожидание подключения' }}</span></footer>
     </div></main>
     <DeviceEditor ref="deviceEditor" :token="token" @saved="deviceSaved" @auth-error="handlePrivateError" /><RuleEditor ref="ruleEditor" :token="token" :devices="devices" @saved="ruleSaved" @auth-error="handlePrivateError" />
   </div>

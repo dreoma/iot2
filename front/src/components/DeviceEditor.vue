@@ -68,15 +68,14 @@ defineExpose({ open, close: () => dialog.value?.close() })
 <template>
   <dialog ref="dialog" class="dialog device-dialog" aria-labelledby="device-editor-title" @cancel="busy && $event.preventDefault()">
     <form class="form-stack" @submit.prevent="save">
-      <div class="dialog-heading"><div><p class="eyebrow">{{ editing ? 'СДЕЛАЕМ ЕЩЁ ЛУЧШЕ' : 'НОВЫЙ УЧАСТНИК КОМАНДЫ' }}</p><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
+      <div class="dialog-heading"><div><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
         <button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
-      <p class="form-intro">Назовите устройство, выберите API и укажите поля его телеметрии.</p>
       <div class="form-columns">
         <label class="field"><span>Название устройства <span class="required">*</span></span><input v-model="name" placeholder="Например, датчик в серверной" maxlength="200" required autofocus :disabled="busy" /></label>
         <label class="field"><span>API подключения</span><select v-model="protocol" :disabled="busy"><option v-for="p in protocols" :key="p.id" :value="p.id">{{ p.label }}</option></select><small>{{ protocols.find((p) => p.id === protocol)?.detail }}</small></label>
       </div>
       <section class="schema-editor" aria-labelledby="fields-title">
-        <div class="section-heading"><div><h3 id="fields-title">Поля телеметрии</h3><p class="subtle">Какие значения отправляет устройство</p></div><span class="mono-label">{{ fields.length }}/32</span></div>
+        <div class="section-heading"><h3 id="fields-title">Поля телеметрии</h3></div>
         <div class="preset-list"><span>Быстро добавить:</span><button v-for="preset in presets" :key="preset.name" type="button" class="preset-button" :disabled="busy || fields.length >= 32 || fields.some((f) => f.name === preset.name)" @click="addField({ name: preset.name, type: preset.type, unit: preset.unit })">+ {{ preset.label }}</button></div>
         <div v-if="fields.length" class="schema-rows">
           <div v-for="(field, index) in fields" :key="field.key" class="schema-row">
@@ -87,7 +86,7 @@ defineExpose({ open, close: () => dialog.value?.close() })
             <button type="button" class="icon-button remove-field" :aria-label="`Удалить поле ${index + 1}`" :disabled="busy" @click="fields.splice(index, 1)"><Icon name="close" :size="17" /></button>
           </div>
         </div>
-        <p v-else class="schema-empty">[ ] Схема не задана — принимаются любые JSON-поля.</p>
+        <p v-else class="schema-empty">Без схемы устройство может отправлять любые поля.</p>
         <button type="button" class="text-button add-field" :disabled="busy || fields.length >= 32" @click="addField()">+ Добавить поле</button>
         <p v-if="fields.length" class="subtle schema-hint">Сервер проверяет типы, обязательные поля и отклоняет незнакомые ключи.</p>
       </section>

@@ -120,7 +120,7 @@ void finishRegistration(const std::shared_ptr<UserRepository> &repository, const
 {
     const auto body = request->getJsonObject();
     if (!body || !body->isObject() || body->size() != 1 || !auth::validNewPassword((*body)["password"]))
-        return error(done, k400BadRequest, "password (15 to 256 bytes) is required");
+        return error(done, k400BadRequest, "password must contain at least 15 characters");
     const auto digest = auth::tokenDigest(request);
     if (digest.empty())
         return error(done, k401Unauthorized, "registration token required");
@@ -197,7 +197,7 @@ void changePassword(const std::shared_ptr<UserRepository> &repository,
     if (!body || !body->isObject() || !auth::validPasswordInput((*body)["current_password"]) ||
         !auth::validNewPassword((*body)["new_password"]))
     {
-        error(done, k400BadRequest, "current_password and new_password (15 to 256 bytes) are required");
+        error(done, k400BadRequest, "current_password is required and new_password must contain at least 15 characters");
         return;
     }
     const auto digest = auth::tokenDigest(request);

@@ -1,7 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Icon from './Icon.vue'
-import AnimeCompanions from './AnimeCompanions.vue'
 import { errorMessage, request } from '../api.js'
 
 const emit = defineEmits(['signed-in'])
@@ -101,12 +100,9 @@ async function submit() {
   error.value = ''
   notice.value = ''
   const mail = email.value.trim()
-  if (step.value !== 'email') {
-    const length = new TextEncoder().encode(password.value).length
-    if (length > 256 || (step.value === 'password' && length < 15)) {
-      error.value = 'Пароль должен занимать от 15 до 256 байт.'
-      return
-    }
+  if (step.value === 'password' && Array.from(password.value).length < 15) {
+    error.value = 'Пароль должен содержать не менее 15 символов.'
+    return
   }
   const currentStep = step.value
   pending.value = true
@@ -153,16 +149,10 @@ async function submit() {
 <template>
   <main class="auth-page">
     <section class="auth-story">
-      <p class="eyebrow"><Icon name="sparkles" :size="16" /> ДОБРО ПОЖАЛОВАТЬ В КОМАНДУ</p>
-      <h1>Твоя маленькая<br /><span>IoT-вселенная.</span></h1>
-      <p>Устройства, которые всегда рядом.<br />И немного аниме-магии в каждом подключении.</p>
-      <AnimeCompanions variant="welcome" />
-      <div class="auth-story-footer"><span><Icon name="devices" :size="16" /> Устройства</span><span><Icon name="activity" :size="16" /> Телеметрия</span><span><Icon name="rules" :size="16" /> Правила</span></div>
+      <h1>Платформа управления <span>IoT-устройствами</span></h1>
     </section>
     <section class="auth-form-card" aria-labelledby="auth-title">
-      <div class="auth-window-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Твой пропуск в команду</span><span>✧</span></div>
       <div class="auth-form-body">
-      <p class="eyebrow">{{ registering ? 'НОВОЕ ПРИКЛЮЧЕНИЕ' : 'РАДЫ ВИДЕТЬ ТЕБЯ' }}</p>
       <div class="tabs auth-tabs" aria-label="Доступ к аккаунту">
         <button type="button" :aria-pressed="!registering" :disabled="pending" @click="registering && resetRegistration('login')">Вход</button>
         <button type="button" :aria-pressed="registering" :disabled="pending" @click="!registering && resetRegistration('email')">Регистрация</button>
@@ -172,7 +162,7 @@ async function submit() {
           <span>{{ index + 1 }}</span>{{ item.label }}
         </li>
       </ol>
-      <h2 id="auth-title">{{ title }}<span class="heading-cursor">✧</span></h2>
+      <h2 id="auth-title">{{ title }}</h2>
 
       <div v-if="step === 'telegram'" class="form-stack telegram-step">
         <p>Откройте бота, нажмите «Старт» и вернитесь сюда. Ссылка действует 10 минут.</p>
@@ -195,12 +185,12 @@ async function submit() {
           <label for="auth-password">Пароль</label>
           <div class="password-field">
             <input id="auth-password" v-model="password" :type="visible ? 'text' : 'password'"
-              :autocomplete="step === 'password' ? 'new-password' : 'current-password'" maxlength="256" required />
+              :autocomplete="step === 'password' ? 'new-password' : 'current-password'" :aria-describedby="step === 'password' ? 'password-hint' : undefined" required />
             <button type="button" class="icon-button" :aria-label="visible ? 'Скрыть пароль' : 'Показать пароль'" @click="visible = !visible">
               <Icon name="eye" :size="19" />
             </button>
           </div>
-          <small v-if="step === 'password'">От 15 до 256 байт.</small>
+          <small v-if="step === 'password'" id="password-hint">От 15 символов.</small>
         </div>
         <p v-if="error" class="message error" role="alert">{{ error }}</p>
         <p v-if="notice" class="message success" role="status">{{ notice }}</p>
@@ -208,7 +198,6 @@ async function submit() {
           {{ pending ? 'Подождите…' : step === 'email' ? 'Продолжить' : step === 'password' ? 'Создать аккаунт' : 'Войти' }}
         </button>
       </form>
-      <div class="auth-security"><Icon name="lock" :size="15" /><span>Защищённая сессия · Подтверждение через Telegram</span></div>
       </div>
     </section>
   </main>
