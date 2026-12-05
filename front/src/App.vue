@@ -2,11 +2,12 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { errorMessage, request, session } from './api.js'
 import { displayDate, displayValue, fieldLabel, metricEntries, timestamp } from './telemetry.js'
-import { connectionFor, fieldTypes, knownFields, protocolFor } from './device-config.js'
+import { connectionFor, fieldTypes, knownFields, ownsDevice, protocolFor, publicDevice } from './device-config.js'
 import AuthPanel from './components/AuthPanel.vue'
 import DeviceCard from './components/DeviceCard.vue'
 import DeviceGlyph from './components/DeviceGlyph.vue'
 import DeviceEditor from './components/DeviceEditor.vue'
+import DeviceToken from './components/DeviceToken.vue'
 import RuleEditor from './components/RuleEditor.vue'
 import RuleList from './components/RuleList.vue'
 import AnimeCompanions from './components/AnimeCompanions.vue'
@@ -41,6 +42,9 @@ const logoutBusy = ref(false)
 const toast = ref('')
 const drawer = ref(false)
 const deviceEditor = ref(null)
+const deviceToken = ref(null)
+const credentialBusy = ref(null)
+const credentialError = ref('')
 const ruleEditor = ref(null)
 let poll, toastTimeout
 let revision = 0
@@ -72,9 +76,10 @@ function notify(message) {
   toastTimeout = window.setTimeout(() => { toast.value = '' }, 4500)
 }
 function clearSession() {
-  revision++; deviceEditor.value?.close(); ruleEditor.value?.close()
+  revision++; deviceEditor.value?.close(); ruleEditor.value?.close(); deviceToken.value?.close()
   token.value = ''; session.write(''); devices.value = []; rules.value = []; rulesReady.value = false
   profile.value = null; updatedAt.value = null; syncError.value = ''; ruleError.value = ''; accountError.value = ''; loading.value = false
+  credentialError.value = ''
   navigate('overview')
 }
 function handlePrivateError(error, currentToken) {
@@ -91,7 +96,7 @@ async function refresh() {
     if (!profile.value) pending.push(request('/users', { token: currentToken }))
     const [list, users] = await Promise.all(pending)
     if (currentToken !== token.value || currentRevision !== revision) return
-    devices.value = list
+    devices.value = list.map(publicDevice)
     if (users) profile.value = users[0] || null
     updatedAt.value = new Date().toISOString(); syncError.value = ''
     try {
@@ -108,18 +113,40 @@ async function refresh() {
 function signedIn(value) { token.value = value; session.write(value); refresh() }
 async function logout() {
   const currentToken = token.value
+  deviceToken.value?.close()
   logoutBusy.value = true; accountError.value = ''
   try { await request('/auth/logout', { token: currentToken, method: 'POST' }); if (currentToken === token.value) clearSession() }
   catch (error) { if (!handlePrivateError(error, currentToken)) accountError.value = errorMessage(error) }
   finally { logoutBusy.value = false }
 }
-function deviceSaved(device, editing) {
+function deviceSaved(device, editing, issuedToken) {
   revision++
   const previous = devices.value.find((d) => d.id === device.id)
-  const saved = { ...device, telemetry: previous?.telemetry || device.telemetry || [] }
+  const saved = { ...publicDevice(device), telemetry: previous?.telemetry || device.telemetry || [] }
   devices.value = editing ? devices.value.map((d) => d.id === device.id ? saved : d) : [...devices.value, saved]
   if (!editing) { view.value = 'devices'; openDevice(device.id); detailTab.value = 'connection' }
+  if (!editing && !logoutBusy.value) deviceToken.value?.open(device.id, issuedToken)
   notify(editing ? 'Настройки устройства сохранены.' : 'Устройство создано. Можно отправлять данные и добавлять правила.')
+}
+async function mutateCredentials(device, revoke = false) {
+  if (credentialBusy.value !== null || logoutBusy.value || !ownsDevice(device, profile.value)) return
+  const currentToken = token.value
+  credentialBusy.value = device.id; credentialError.value = ''; revision++
+  deviceToken.value?.close()
+  try {
+    const result = await request(`/devices/${device.id}/credentials`, {
+      token: currentToken, method: revoke ? 'DELETE' : 'POST',
+    })
+    if (currentToken !== token.value) return
+    revision++
+    devices.value = devices.value.map((d) => d.id === device.id ? { ...publicDevice(d), credentials_configured: !revoke } : d)
+    if (!revoke && !logoutBusy.value) deviceToken.value?.open(result.device_id, result.device_token)
+    notify(revoke ? 'Токен отозван. Приём данных остановлен.' : 'Новый токен выпущен. Обновите его на устройстве.')
+  } catch (error) {
+    if (!handlePrivateError(error, currentToken)) credentialError.value = errorMessage(error, {
+      403: 'Управлять токеном может только владелец устройства.', 404: 'Устройство больше недоступно. Обновите список.',
+    })
+  } finally { credentialBusy.value = null }
 }
 function showRule(device = null, rule = null) {
   if (!devices.value.length) { deviceEditor.value.open(); return }
@@ -192,7 +219,20 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
             <section v-if="activeReading" class="detail-section"><div class="section-heading"><h2>История измерений</h2><span class="mono-label">LAST 30</span></div><ReadingTable :readings="activeDevice.telemetry.slice(0, 30)" /></section>
           </template>
           <template v-else-if="detailTab === 'connection'">
-            <div class="connection-grid"><section class="terminal-panel"><div class="panel-header"><span>Подключение</span><span class="mono-label">{{ protocolFor(activeDevice).label }}</span></div><div class="panel-body"><h2>Подключение устройства</h2><p class="form-intro">{{ protocolFor(activeDevice).detail }}</p><div class="endpoint-line"><span>POST</span><code>{{ connection.url }}</code></div><p v-if="activeDevice.api_protocol === 'https-encrypted'" class="subtle">Зашифруйте JSON с device_id и data с общим ключом AES-256-GCM. В API отправляется Base64-пакет в поле payload.</p><p v-else class="subtle">Отправляйте JSON с ID устройства и объектом data. Адаптер зашифрует данные и передаст их в Core.</p></div><div class="code-heading"><span>Пример запроса</span><button type="button" class="text-button" @click="copyConnection"><Icon name="copy" :size="15" />Копировать</button></div><pre class="code-block">{{ connection.command }}</pre></section>
+            <section class="terminal-panel credential-panel">
+              <div class="panel-header"><span>Токен устройства</span><span class="mono-label">{{ activeDevice.credentials_configured ? 'Настроен' : 'Не настроен' }}</span></div>
+              <div class="panel-body">
+                <p class="form-intro">Для приёма данных нужен отдельный токен устройства. Новый токен заменяет предыдущий; отзыв останавливает приём данных.</p>
+                <p v-if="activeDevice.api_protocol !== 'https-encrypted'" class="form-intro">Для клиента на том же хосте также доступен <code>http://127.0.0.1:8081/telemetry</code>.</p>
+                <div v-if="ownsDevice(activeDevice, profile)" class="credential-actions">
+                  <button type="button" class="button secondary" :disabled="credentialBusy !== null || logoutBusy" @click="mutateCredentials(activeDevice)">{{ credentialBusy === activeDevice.id ? 'Выполняем…' : 'Выпустить новый токен' }}</button>
+                  <button type="button" class="button secondary" :disabled="credentialBusy !== null || logoutBusy || !activeDevice.credentials_configured" @click="mutateCredentials(activeDevice, true)">Отозвать токен</button>
+                </div>
+                <p v-else class="subtle">Управлять токеном может только владелец устройства.</p>
+                <p v-if="credentialError" class="message error" role="alert">{{ credentialError }}</p>
+              </div>
+            </section>
+            <div class="connection-grid"><section class="terminal-panel"><div class="panel-header"><span>Подключение</span><span class="mono-label">{{ protocolFor(activeDevice).label }}</span></div><div class="panel-body"><h2>Подключение устройства</h2><p class="form-intro">{{ protocolFor(activeDevice).detail }}</p><div class="endpoint-line"><span>POST</span><code>{{ connection.url }}</code></div><p v-if="activeDevice.api_protocol === 'https-encrypted'" class="subtle">Зашифруйте JSON с device_id, data и device_token с общим ключом AES-256-GCM. Токен устройства должен находиться внутри зашифрованного JSON. В API отправляется Base64-пакет в поле payload.</p><p v-else class="subtle">Отправляйте JSON с ID устройства и объектом data, а токен устройства — в заголовке Authorization: Bearer. Задайте IOT_DEVICE_TOKEN в окружении. Адаптер зашифрует данные и передаст их в Core.</p></div><div class="code-heading"><span>Пример запроса</span><button type="button" class="text-button" @click="copyConnection"><Icon name="copy" :size="15" />Копировать</button></div><pre class="code-block">{{ connection.command }}</pre><template v-if="connection.plaintext"><div class="code-heading"><span>JSON до шифрования</span></div><pre class="code-block">{{ JSON.stringify(connection.plaintext, null, 2) }}</pre></template></section>
               <section class="terminal-panel"><div class="panel-header"><span>Схема данных</span><span class="mono-label">{{ activeDevice.telemetry_fields?.length || 0 }} FIELDS</span></div><div class="panel-body"><h2>Принимаемые поля</h2><div v-if="activeDevice.telemetry_fields?.length" class="field-definitions"><div v-for="field in activeDevice.telemetry_fields" :key="field.name"><code>{{ field.name }}</code><span>{{ fieldTypes.find((t) => t.id === field.type)?.label }} {{ field.unit }}</span><small>{{ field.required === false ? 'Необязательное' : 'Обязательное' }}</small></div></div><p v-else class="form-intro">Схема свободная. Устройство может отправлять любые поля в объекте data.</p><button type="button" class="button secondary" @click="deviceEditor.open(activeDevice)">Изменить поля</button></div></section></div>
           </template>
           <template v-else><div class="section-heading"><div><h2>Правила устройства</h2><p class="subtle">{{ activeDevice.notifications_enabled ? 'Уведомления разрешены' : 'Уведомления отключены в настройках устройства' }}</p></div><button type="button" class="button primary" @click="showRule(activeDevice)">+ Создать правило</button></div><p v-if="ruleError" class="message error" role="alert">{{ ruleError }}</p><RuleList v-if="deviceRules.length" :rules="deviceRules" :devices="devices" :busy-id="ruleBusy" @edit="editRule" @toggle="mutateRule" @remove="mutateRule($event, true)" /><div v-else-if="!ruleError" class="empty-state"><AnimeCompanions variant="empty" /><h3>У этого устройства пока нет правил</h3><p>Выберите поле и условие, чтобы получать нужные уведомления.</p><button type="button" class="button primary" @click="showRule(activeDevice)">+ Первое правило</button></div></template>
@@ -212,6 +252,7 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
       </template>
       <footer class="app-footer"><span><Icon name="heart" :size="14" /> Твоя маленькая IoT-вселенная</span><span>{{ updatedAt ? `Синхронизация ${displayDate(updatedAt, false)}` : 'Ожидание подключения' }}</span></footer>
     </div></main>
+    <DeviceToken ref="deviceToken" />
     <DeviceEditor ref="deviceEditor" :token="token" @saved="deviceSaved" @auth-error="handlePrivateError" /><RuleEditor ref="ruleEditor" :token="token" :devices="devices" @saved="ruleSaved" @auth-error="handlePrivateError" />
   </div>
   <div v-if="toast" class="toast" role="status"><Icon name="check" :size="18" />{{ toast }}<button type="button" class="icon-button" aria-label="Закрыть сообщение" @click="toast = ''"><Icon name="close" :size="16" /></button></div>

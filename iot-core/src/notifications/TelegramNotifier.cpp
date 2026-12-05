@@ -21,6 +21,8 @@ std::string esc(const std::string& s) {      // экранирование дл�
 
 TelegramNotifier::TelegramNotifier(std::string token, std::string apiUrl)
     : bot_(std::move(token), httpClient_, std::move(apiUrl)) {
+    httpClient_._timeout = 15;
+    httpClient_.setProxy(nullptr, 3);
     bot_.getEvents().onCommand("start", [this](TgBot::Message::Ptr m) {
         handleStart(m);
     });
@@ -43,6 +45,7 @@ TelegramNotifier::~TelegramNotifier() {
 
 void TelegramNotifier::stop() {
     running_ = false;
+    httpClient_.cancel();
     if (pollThread_.joinable()) pollThread_.join();
 }
 
@@ -86,15 +89,26 @@ void TelegramNotifier::runLongPoll() {
                 username_ = name;
             }
             poll.start();
+            continue;
+        } catch (const TgBot::TgException& error) {
+            // Telegram descriptions and URLs can carry credentials.
+            if (running_)
+                std::cerr << "[telegram] polling or command handling failed (API code "
+                          << static_cast<size_t>(error.errorCode) << ")\n";
         } catch (const std::exception&) {
-            std::cerr << "[telegram] polling or command handling failed\n";
-            if (running_) std::this_thread::sleep_for(std::chrono::seconds(3));
+            if (running_)
+                std::cerr << "[telegram] transport or command processing error\n";
         }
+        if (running_) std::this_thread::sleep_for(std::chrono::seconds(3));
     }
 }
 
 bool TelegramNotifier::send(const Notification& n) {
-    if (n.telegramChatId.empty()) return false;
+    return deliver(n) == DeliveryOutcome::Sent;
+}
+
+DeliveryOutcome TelegramNotifier::deliver(const Notification& n) {
+    if (n.telegramChatId.empty()) return DeliveryOutcome::PermanentFailure;
     std::ostringstream t;
     t << "📡 <b>Сработало правило</b>\n" << esc(n.message) << "\n"
       << "Устройство: <b>" << esc(n.deviceName) << "</b> (ID " << n.deviceId << ")\n"
@@ -110,9 +124,17 @@ bool TelegramNotifier::send(const Notification& n) {
         args.text = t.str();
         args.parseMode = "HTML";
         bot_.getApi().sendMessage(args);
-        return true;
-    } catch (const std::exception& e) {
-        std::cerr << "[telegram] send failed: " << e.what() << "\n";   // токен не логируем
-        return false;
+        return DeliveryOutcome::Sent;
+    } catch (const TgBot::TgException& e) {
+        // Never log descriptions/URLs: Telegram errors may contain bot credentials.
+        const auto code = static_cast<size_t>(e.errorCode);
+        return code >= 400 && code < 500 && code != 429
+            ? DeliveryOutcome::PermanentFailure : DeliveryOutcome::RetryableFailure;
+    } catch (const std::invalid_argument&) {
+        return DeliveryOutcome::PermanentFailure;
+    } catch (const std::out_of_range&) {
+        return DeliveryOutcome::PermanentFailure;
+    } catch (...) {
+        return DeliveryOutcome::RetryableFailure;
     }
 }

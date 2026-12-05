@@ -1,0 +1,93 @@
+stages:
+  - test
+
+api-tests:
+  stage: test
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libcurl4-openssl-dev libgtest-dev libssl-dev nlohmann-json3-dev
+  script:
+    - cmake -S tests/api -B build/api-tests -DCMAKE_BUILD_TYPE=Release
+    - cmake --build build/api-tests -j2
+    - ctest --test-dir build/api-tests -L unit --output-on-failure
+
+postgres-tests:
+  stage: test
+  image: ubuntu:24.04
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_DB: iot_test
+    POSTGRES_USER: iot_test
+    POSTGRES_PASSWORD: ci-isolated-test-only
+    IOT_TEST_PG_CONN: "host=postgres dbname=iot_test user=iot_test password=ci-isolated-test-only connect_timeout=5"
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake g++ libgtest-dev libdrogon-dev libcurl4-openssl-dev libpq-dev postgresql-client libjsoncpp-dev libc-ares-dev libbrotli-dev libmariadb-dev libmariadb-dev-compat libhiredis-dev libsqlite3-dev libssl-dev libyaml-cpp-dev uuid-dev zlib1g-dev
+    - for attempt in $(seq 1 30); do pg_isready -h postgres -U iot_test -d iot_test && break; sleep 1; done
+    - pg_isready -h postgres -U iot_test -d iot_test
+  script:
+    - cmake -S tests/postgres -B build/postgres-tests
+    - cmake --build build/postgres-tests -j2
+    - ctest --test-dir build/postgres-tests --output-on-failure
+    - cmake -S tests/outbox -B build/outbox-tests
+    - cmake --build build/outbox-tests -j2
+    - ctest --test-dir build/outbox-tests --output-on-failure
+    - cmake -S tests/rule_evaluation -B build/rule-evaluation-tests
+    - cmake --build build/rule-evaluation-tests -j2
+    - ctest --test-dir build/rule-evaluation-tests --output-on-failure
+  # Mailpit delivery test is skipped unless its two localhost URLs are supplied.
+
+timescaledb-tests:
+  stage: test
+  image:
+    name: postgres:16-alpine
+    entrypoint: [""]
+  services:
+    - name: timescale/timescaledb:2.32.1-pg16
+      alias: timescale
+      command: ["postgres", "-c", "shared_preload_libraries=timescaledb"]
+  variables:
+    POSTGRES_DB: iot_test
+    POSTGRES_USER: iot_test
+    POSTGRES_PASSWORD: ci-isolated-test-only
+    PGHOST: timescale
+    PGDATABASE: iot_test
+    PGUSER: iot_test
+    PGPASSWORD: ci-isolated-test-only
+    PGCONNECT_TIMEOUT: "5"
+  script:
+    - for attempt in $(seq 1 30); do pg_isready && break; sleep 1; done
+    - psql -v ON_ERROR_STOP=1 -f tests/postgres/timescale_migration.sql
+
+nginx-tests:
+  stage: test
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx openssl cmake g++ libcurl4-openssl-dev nlohmann-json3-dev libdrogon-dev libjsoncpp-dev libc-ares-dev libbrotli-dev libmariadb-dev libmariadb-dev-compat libhiredis-dev libpq-dev libsqlite3-dev libssl-dev libyaml-cpp-dev uuid-dev zlib1g-dev
+  script:
+    - CERT_DIR=build/nginx-certs sh scripts/generate-certs.sh
+    - cmake -S tests -B build/local-tests
+    - cmake --build build/local-tests -j2
+    - cmake -S examples -B build/serial-bridge
+    - cmake --build build/serial-bridge -j2
+    - build/local-tests/nginx_dns_test --ca build/nginx-certs/ca.crt --cert build/nginx-certs/server.crt --key build/nginx-certs/server.key
+
+build-services:
+  stage: test
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - docker build -f iot-core/Dockerfile -t iot-core:ci .
+    - docker build -f http-adapter/Dockerfile -t http-adapter:ci .
+    - docker build -t iot-frontend:ci front

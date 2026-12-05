@@ -1,6 +1,6 @@
 export const protocols = [
-  { id: 'http-json', label: 'HTTP / JSON', detail: 'Через HTTP-адаптер · порт 8081', path: '/telemetry' },
-  { id: 'https-encrypted', label: 'HTTPS / AES-GCM', detail: 'Напрямую в Core · порт 8443', path: '/api/v1/telemetry' },
+  { id: 'http-json', label: 'HTTPS / JSON', detail: 'Через адаптер с токеном устройства', path: '/ingest/telemetry' },
+  { id: 'https-encrypted', label: 'HTTPS / AES-GCM', detail: 'Зашифрованный пакет напрямую в Core', path: '/api/v1/telemetry' },
 ]
 export const fieldTypes = [
   { id: 'number', label: 'Число' }, { id: 'string', label: 'Строка' },
@@ -20,16 +20,28 @@ export function sampleData(fields = []) {
     ({ number: field.name === 'temperature' ? 22.5 : 42, string: 'value', boolean: true, object: {} })[field.type],
   ]))
 }
+export function publicDevice({ device_token, ...device }) {
+  return device
+}
+export function ownsDevice(device, profile) {
+  return profile?.id != null && device?.user_id != null && String(device.user_id) === String(profile.id)
+}
 export function connectionFor(device) {
   const protocol = protocolFor(device)
-  const url = new URL(window.location.origin)
-  url.protocol = protocol.id === 'http-json' ? 'http:' : 'https:'
-  url.port = protocol.id === 'http-json' ? '8081' : '8443'
-  url.pathname = protocol.path
+  const origin = import.meta.env.DEV ? 'https://localhost:8443' : window.location.origin
+  const url = new URL(protocol.path, origin)
   const body = protocol.id === 'http-json'
     ? { device_id: device.id, data: sampleData(device.telemetry_fields) }
     : { payload: '<AES-256-GCM: base64>' }
-  return { url: url.toString(), body, command: `curl '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(body)}'` }
+  const plaintext = protocol.id === 'https-encrypted'
+    ? { device_id: device.id, data: sampleData(device.telemetry_fields), device_token: '<IOT_DEVICE_TOKEN>' }
+    : null
+  const headers = [
+    ...(protocol.id === 'http-json' ? ['-H "Authorization: Bearer $IOT_DEVICE_TOKEN"'] : []),
+    "-H 'Content-Type: application/json'",
+  ]
+  const command = [`curl '${url}'`, ...headers, `-d '${JSON.stringify(body)}'`].join(' \\\n  ')
+  return { url: url.toString(), body, plaintext, command }
 }
 export function ruleCondition(rule) {
   const operator = operators.find((op) => op.id === rule.operator)

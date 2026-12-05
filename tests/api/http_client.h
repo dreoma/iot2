@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <string>
 
 struct HttpResponse
@@ -17,7 +18,8 @@ public:
         const std::string& body = "",
         const std::string& caFile = "",
         const std::string& resolve = "",
-        const std::string& token = ""
+        const std::string& token = "",
+        std::chrono::milliseconds timeout = std::chrono::seconds(10)
     );
 
     static HttpResponse get(

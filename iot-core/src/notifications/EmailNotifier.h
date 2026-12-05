@@ -13,6 +13,7 @@ class EmailNotifier : public INotifier {
 public:
     explicit EmailNotifier(SmtpConfig cfg) : cfg_(std::move(cfg)) {}
     bool send(const Notification& n) override;
+    DeliveryOutcome deliver(const Notification& n) override;
     const char* name() const override { return "email"; }
 private:
     SmtpConfig cfg_;

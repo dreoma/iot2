@@ -26,9 +26,15 @@ struct Notification {
     std::string telegramChatId;
 };
 
+enum class DeliveryOutcome { Sent, RetryableFailure, PermanentFailure };
+
 class INotifier {
 public:
     virtual ~INotifier() = default;
     virtual bool send(const Notification& n) = 0;
+    // Existing custom channels remain compatible; transports can classify failures.
+    virtual DeliveryOutcome deliver(const Notification& n) {
+        return send(n) ? DeliveryOutcome::Sent : DeliveryOutcome::RetryableFailure;
+    }
     virtual const char* name() const = 0;
 };

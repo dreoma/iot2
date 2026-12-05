@@ -173,6 +173,8 @@ code { overflow-wrap: anywhere; }
 .reading-values { display: flex; flex-wrap: wrap; gap: 8px 18px; overflow-wrap: anywhere; }
 .reading-values > span > span { color: var(--muted); }
 .reading-values strong { font-weight: 400; color: #d5b8f7; }
+.credential-panel { margin-bottom: 20px; }
+.credential-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .connection-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: start; }
 .terminal-panel { min-width: 0; border: 1px solid var(--line); background: var(--surface); }
 .panel-header, .code-heading { padding: 11px 17px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #2c1d3c; border-bottom: 1px solid var(--line); color: #c7addf; font-size: .75rem; }

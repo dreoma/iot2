@@ -2,7 +2,7 @@
   "info": {
     "name": "IoT2 — ручная проверка",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Выполняйте папку 01 вручную: после первого запроса откройте telegram_url и подтвердите Telegram в боте. Затем проверьте подтверждение, задайте пароль и войдите. ID и токен сохраняются в локальных переменных. Папка 02 содержит дополнительные действия, папка 03 удаляет только тестовые сущности. HTTPS certificate verification отключена для локальных запросов."
+    "description": "Выполняйте папку 01 вручную: после первого запроса откройте telegram_url и подтвердите Telegram в боте. Затем проверьте подтверждение, задайте пароль и войдите. ID и токен сохраняются в локальных переменных. Папка 02 содержит дополнительные действия, папка 03 удаляет только тестовые сущности. TLS certificate verification включена; добавьте локальный CA в Postman."
   },
   "variable": [
     {
@@ -40,6 +40,11 @@
     {
       "key": "iot2_registration_token",
       "value": ""
+    },
+    {
+      "key": "iot2_device_token",
+      "value": "",
+      "description": "Отдельный bearer token устройства, сохраняется после создания или ротации"
     }
   ],
   "item": [
@@ -92,7 +97,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -121,7 +126,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -166,7 +171,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -209,7 +214,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -245,13 +250,19 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
-                  "pm.collectionVariables.set(\"iot2_device_id\", pm.response.json().id);"
+                  "if (pm.response.code === 201) {",
+                  "  const device = pm.response.json();",
+                  "  pm.test(\"Токен устройства: 64 lowercase hex\", () => pm.expect(device.device_token).to.match(/^[0-9a-f]{64}$/));",
+                  "  pm.collectionVariables.set(\"iot2_device_id\", device.id);",
+                  "  if (/^[0-9a-f]{64}$/.test(device.device_token)) pm.collectionVariables.set(\"iot2_device_token\", device.device_token);",
+                  "  else pm.collectionVariables.unset(\"iot2_device_token\");",
+                  "}"
                 ]
               }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -293,7 +304,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -304,6 +315,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_device_token}}"
               }
             ],
             "url": "{{iot2_adapter}}/telemetry",
@@ -333,7 +348,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -344,6 +359,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_device_token}}"
               }
             ],
             "url": "{{iot2_adapter}}/telemetry",
@@ -373,7 +392,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -384,6 +403,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_device_token}}"
               }
             ],
             "url": "{{iot2_adapter}}/telemetry",
@@ -413,7 +436,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -439,10 +462,25 @@
                   "pm.test(\"Телеметрия сохранена\", () => pm.expect(pm.response.json().telemetry.length).to.be.at.least(3));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  for (const device of (Array.isArray(body) ? body : [body])) {",
+                  "    pm.test(\"Секрет не возвращается\", () => pm.expect(device).not.to.have.property(\"device_token\"));",
+                  "    pm.test(\"Статус credentials\", () => pm.expect(device.credentials_configured).to.be.a(\"boolean\"));",
+                  "  }",
+                  "}"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -471,7 +509,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -500,7 +538,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -529,7 +567,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -552,7 +590,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         }
       ]
@@ -585,7 +623,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -610,10 +648,25 @@
                   "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  for (const device of (Array.isArray(body) ? body : [body])) {",
+                  "    pm.test(\"Секрет не возвращается\", () => pm.expect(device).not.to.have.property(\"device_token\"));",
+                  "    pm.test(\"Статус credentials\", () => pm.expect(device.credentials_configured).to.be.a(\"boolean\"));",
+                  "  }",
+                  "}"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -654,7 +707,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -692,10 +745,25 @@
                   "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  for (const device of (Array.isArray(body) ? body : [body])) {",
+                  "    pm.test(\"Секрет не возвращается\", () => pm.expect(device).not.to.have.property(\"device_token\"));",
+                  "    pm.test(\"Статус credentials\", () => pm.expect(device.credentials_configured).to.be.a(\"boolean\"));",
+                  "  }",
+                  "}"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -733,10 +801,25 @@
                   "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  for (const device of (Array.isArray(body) ? body : [body])) {",
+                  "    pm.test(\"Секрет не возвращается\", () => pm.expect(device).not.to.have.property(\"device_token\"));",
+                  "    pm.test(\"Статус credentials\", () => pm.expect(device.credentials_configured).to.be.a(\"boolean\"));",
+                  "  }",
+                  "}"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -777,7 +860,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -818,7 +901,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -829,6 +912,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_device_token}}"
               }
             ],
             "url": "{{iot2_adapter}}/telemetry",
@@ -858,7 +945,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -869,6 +956,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_device_token}}"
               }
             ],
             "url": "{{iot2_adapter}}/telemetry",
@@ -898,7 +989,74 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Токен устройства — ручное управление владельцем",
+      "item": [
+        {
+          "name": "Выпустить новый токен устройства",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_token}}"
+              }
+            ],
+            "url": "{{iot2_core}}/devices/{{iot2_device_id}}/credentials"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const device = pm.response.json();",
+                  "  pm.test(\"Токен устройства: 64 lowercase hex\", () => pm.expect(device.device_token).to.match(/^[0-9a-f]{64}$/));",
+                  "  pm.test(\"ID устройства\", () => pm.expect(String(device.device_id)).to.eql(String(pm.collectionVariables.get(\"iot2_device_id\"))));",
+                  "  if (/^[0-9a-f]{64}$/.test(device.device_token)) pm.collectionVariables.set(\"iot2_device_token\", device.device_token);",
+                  "  else pm.collectionVariables.unset(\"iot2_device_token\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "strictSSL": true
+          }
+        },
+        {
+          "name": "Отозвать токен устройства",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{iot2_token}}"
+              }
+            ],
+            "url": "{{iot2_core}}/devices/{{iot2_device_id}}/credentials"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) pm.collectionVariables.unset(\"iot2_device_token\");"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "strictSSL": true
           }
         }
       ]
@@ -931,7 +1089,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -956,10 +1114,19 @@
                   "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 204) pm.collectionVariables.unset(\"iot2_device_token\");"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -985,10 +1152,19 @@
                   "if (pm.response.code === 204) pm.collectionVariables.unset(\"iot2_token\");"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 204) pm.collectionVariables.unset(\"iot2_device_token\");"
+                ]
+              }
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         }
       ]

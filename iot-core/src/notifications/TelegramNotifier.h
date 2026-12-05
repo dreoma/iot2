@@ -18,6 +18,7 @@ public:
     void stop();
     std::string username() const;
     bool send(const Notification& n) override;
+    DeliveryOutcome deliver(const Notification& n) override;
     const char* name() const override { return "telegram"; }
 
 private:

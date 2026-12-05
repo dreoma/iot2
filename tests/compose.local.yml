@@ -17,10 +17,9 @@ services:
       IOT_TELEGRAM_API_URL: "http://telegram-test:8085"
       IOT_SMTP_URL: smtp://mailpit:1025
   telegram-test:
-    image: python:3.12-alpine
-    command: ["python3", "/test/telegram_mock.py"]
-    volumes:
-      - ./tests/telegram_mock.py:/test/telegram_mock.py:ro
+    build:
+      context: .
+      dockerfile: tests/telegram_mock.Dockerfile
     ports:
       - "127.0.0.1:18085:8085"
   api-tests:
@@ -38,5 +37,7 @@ services:
       IOT_TEST_CORE_RESOLVE: ""
       IOT_TEST_ADAPTER_URL: http://http-adapter:8081
       IOT_TEST_TELEGRAM_URL: http://telegram-test:8085
+      IOT_TEST_DELIVERY: "1"
+      IOT_TEST_MAILPIT_URL: http://mailpit:8025
     volumes:
       - ./certs/ca.crt:/app/certs/ca.crt:ro

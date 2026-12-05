@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { errorMessage, request } from '../api.js'
-import { fieldTypes, protocols, sampleData } from '../device-config.js'
+import { fieldTypes, protocols, publicDevice, sampleData } from '../device-config.js'
 import Icon from './Icon.vue'
 
 const props = defineProps({ token: { type: String, required: true } })
@@ -22,7 +22,9 @@ const presets = [
   { name: 'active', type: 'boolean', unit: '', label: 'Состояние' },
 ]
 const schema = computed(() => fields.value.map(({ key, ...field }) => ({ ...field, name: field.name.trim(), unit: field.unit.trim() })))
-const preview = computed(() => JSON.stringify({ device_id: editing.value?.id ?? '<после создания>', data: sampleData(schema.value.filter((f) => f.name)) }, null, 2))
+const preview = computed(() => JSON.stringify({ device_id: editing.value?.id ?? '<после создания>', data: sampleData(schema.value.filter((f) => f.name)),
+  ...(protocol.value === 'https-encrypted' && { device_token: '<IOT_DEVICE_TOKEN>' }),
+}, null, 2))
 function addField(preset = {}) {
   if (fields.value.length >= 32) return
   fields.value.push({ key: ++fieldId, name: '', type: 'number', unit: '', required: true, ...preset })
@@ -56,7 +58,7 @@ async function save() {
     })
     if (currentToken !== props.token) return
     dialog.value.close()
-    emit('saved', saved, Boolean(editing.value))
+    emit('saved', publicDevice(saved), Boolean(editing.value), editing.value ? null : saved.device_token)
   } catch (cause) {
     if (cause.status === 401) emit('auth-error', cause, currentToken)
     else error.value = errorMessage(cause, { 400: 'Проверьте название и схему полей.', 409: 'Не удалось сохранить устройство. Проверьте данные.' })

@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(GTest REQUIRED)
 find_package(CURL REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 
 enable_testing()
@@ -41,4 +42,23 @@ add_test(NAME api_tests COMMAND api_tests)
 
 set_tests_properties(api_tests PROPERTIES
     WORKING_DIRECTORY "${PROJECT_ROOT}"
+    LABELS integration
 )
+
+add_executable(unit_tests
+    device_token_tests.cpp
+    crypto_tests.cpp
+    telemetry_query_tests.cpp
+    notification_tests.cpp
+    ${PROJECT_ROOT}/iot-core/src/services/NotificationService.cpp
+    ${PROJECT_ROOT}/common/crypto/encoder.cpp
+    ${PROJECT_ROOT}/common/crypto/decoder.cpp
+)
+target_include_directories(unit_tests PRIVATE
+    ${PROJECT_ROOT}/common/crypto
+    ${PROJECT_ROOT}/iot-core/src/routes
+    ${PROJECT_ROOT}/iot-core/src
+)
+target_link_libraries(unit_tests PRIVATE GTest::gtest_main OpenSSL::Crypto Threads::Threads)
+add_test(NAME unit_tests COMMAND unit_tests)
+set_tests_properties(unit_tests PROPERTIES LABELS unit)

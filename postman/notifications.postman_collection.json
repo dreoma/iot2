@@ -2,7 +2,7 @@
   "info": {
     "name": "IoT2 — уведомления Email + Telegram",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Заполните Variables: notify_mail и notify_password. Для нового аккаунта выполните папку регистрации и подтвердите Telegram по ссылке из ответа. Затем выполните папку 01. Правила отправляют сообщения на привязанный Telegram и почту. По умолчанию почта попадает в Mailpit. SSL verification отключена для локальных HTTPS-запросов."
+    "description": "Заполните Variables: notify_mail и notify_password. Для нового аккаунта выполните папку регистрации и подтвердите Telegram по ссылке из ответа. Затем выполните папку 01. Правила отправляют сообщения на привязанный Telegram и почту. По умолчанию почта попадает в Mailpit. TLS certificate verification включена; добавьте локальный CA в Postman."
   },
   "variable": [
     {
@@ -42,6 +42,11 @@
     {
       "key": "notify_registration_token",
       "value": ""
+    },
+    {
+      "key": "notify_device_token",
+      "value": "",
+      "description": "Отдельный bearer token устройства, сохраняется после создания или ротации"
     }
   ],
   "event": [
@@ -104,7 +109,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -136,13 +141,13 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
           "name": "02 Создать устройство с уведомлениями",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -174,7 +179,13 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
-                  "pm.collectionVariables.set(\"notify_device_id\", pm.response.json().id);"
+                  "if (pm.response.code === 201) {",
+                  "  const device = pm.response.json();",
+                  "  pm.test(\"Токен устройства: 64 lowercase hex\", () => pm.expect(device.device_token).to.match(/^[0-9a-f]{64}$/));",
+                  "  pm.collectionVariables.set(\"notify_device_id\", device.id);",
+                  "  if (/^[0-9a-f]{64}$/.test(device.device_token)) pm.collectionVariables.set(\"notify_device_token\", device.device_token);",
+                  "  else pm.collectionVariables.unset(\"notify_device_token\");",
+                  "}"
                 ]
               }
             }
@@ -183,7 +194,7 @@
         {
           "name": "03 Создать правило temperature > 30",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -224,7 +235,7 @@
         {
           "name": "04 Температура 20 — исходное значение",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -232,6 +243,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_device_token}}"
               }
             ],
             "url": "{{notify_adapter}}/telemetry",
@@ -263,7 +278,7 @@
         {
           "name": "05 Температура 35 — отправить Email и Telegram",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -271,6 +286,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_device_token}}"
               }
             ],
             "url": "{{notify_adapter}}/telemetry",
@@ -302,7 +321,7 @@
         {
           "name": "06 Проверить историю срабатываний — не статус доставки",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "GET",
@@ -331,7 +350,7 @@
         {
           "name": "07 Температура 36 — убедиться, что нет дубля",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -339,6 +358,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_device_token}}"
               }
             ],
             "url": "{{notify_adapter}}/telemetry",
@@ -370,7 +393,7 @@
         {
           "name": "08 Посмотреть устройство и телеметрию",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "GET",
@@ -391,6 +414,21 @@
                   "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  for (const device of (Array.isArray(body) ? body : [body])) {",
+                  "    pm.test(\"Секрет не возвращается\", () => pm.expect(device).not.to.have.property(\"device_token\"));",
+                  "    pm.test(\"Статус credentials\", () => pm.expect(device.credentials_configured).to.be.a(\"boolean\"));",
+                  "  }",
+                  "}"
+                ]
+              }
             }
           ]
         }
@@ -402,7 +440,7 @@
         {
           "name": "25 °C — не создавать уведомление",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -410,6 +448,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_device_token}}"
               }
             ],
             "url": "{{notify_adapter}}/telemetry",
@@ -441,7 +483,7 @@
         {
           "name": "40 °C — создать уведомление в оба канала",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "POST",
@@ -449,6 +491,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_device_token}}"
               }
             ],
             "url": "{{notify_adapter}}/telemetry",
@@ -485,7 +531,7 @@
         {
           "name": "Письма Mailpit — реальные SMTP письма видны только при внешнем SMTP",
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           },
           "request": {
             "method": "GET",
@@ -544,7 +590,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -573,7 +619,7 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
           }
         },
         {
@@ -618,7 +664,74 @@
             }
           ],
           "protocolProfileBehavior": {
-            "strictSSL": false
+            "strictSSL": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Токен устройства — ручное управление владельцем",
+      "item": [
+        {
+          "name": "Выпустить новый токен устройства",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_token}}"
+              }
+            ],
+            "url": "{{notify_core}}/devices/{{notify_device_id}}/credentials"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const device = pm.response.json();",
+                  "  pm.test(\"Токен устройства: 64 lowercase hex\", () => pm.expect(device.device_token).to.match(/^[0-9a-f]{64}$/));",
+                  "  pm.test(\"ID устройства\", () => pm.expect(String(device.device_id)).to.eql(String(pm.collectionVariables.get(\"notify_device_id\"))));",
+                  "  if (/^[0-9a-f]{64}$/.test(device.device_token)) pm.collectionVariables.set(\"notify_device_token\", device.device_token);",
+                  "  else pm.collectionVariables.unset(\"notify_device_token\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "strictSSL": true
+          }
+        },
+        {
+          "name": "Отозвать токен устройства",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{notify_token}}"
+              }
+            ],
+            "url": "{{notify_core}}/devices/{{notify_device_id}}/credentials"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) pm.collectionVariables.unset(\"notify_device_token\");"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "strictSSL": true
           }
         }
       ]

@@ -13,10 +13,20 @@ libsodium и pkg-config. Docker установит их автоматическ
 
 Перед запуском примените SQL-миграции из `db/` к соответствующим базам. Для
 основной базы порядок такой: `init.sql` для новой базы, затем `telemetry_context.sql`,
-`user_auth.sql`, `telegram_registration.sql`, `device_configuration.sql` и `timescaledb.sql`.
+`telemetry_replay.sql`, `user_auth.sql`, `telegram_registration.sql`,
+`device_configuration.sql`, `device_credentials.sql`, `telemetry_rule_jobs.sql`
+и `timescaledb.sql`.
 Основной PostgreSQL должен иметь расширение TimescaleDB и
 `shared_preload_libraries=timescaledb`. Для базы правил: `rules.sql` для новой базы, затем
-`notification_context.sql`. Docker Compose применяет их при запуске.
+`notification_context.sql` и `notification_delivery.sql`. Docker Compose
+настроен применять их при запуске. Миграция
+[device_credentials.sql](db/device_credentials.sql) сохраняет устройства и историю,
+но старые устройства остаются без токена (`credentials_configured=false`).
+Владелец должен выпустить credential перед новой отправкой телеметрии.
+[telemetry_replay.sql](db/telemetry_replay.sql) создаёт постоянные receipts;
+не очищайте их вместе с историей.
+
+Результаты проверок приведены в [контрольной точке разработки](../DEVELOPMENT_STATUS.md).
 
 ```bash
 cmake -S . -B build
@@ -67,7 +77,10 @@ cmake --build build
 
 API определяет владельца устройства по сессии. Для правил и истории уведомлений
 тоже нужен токен владельца. Без действующей сессии ответ будет `401`, для чужого
-ресурса — `404`. Маршрут приёма телеметрии использует ключ обмена с адаптером.
+ресурса — `404`. Приём телеметрии требует отдельный device token внутри
+GCM-пакета, а не пользовательскую сессию. `TRAFFIC_KEY_HEX` — общий ключ
+AES-256-GCM для адаптера/Core; он не заменяет device bearer и не используется
+как user token.
 
 Пример для локального Docker Compose. Пароль в примере тестовый.
 
@@ -88,11 +101,86 @@ core https://core-tls:8443/users -H "Authorization: Bearer $REG_TOKEN" \
 core https://core-tls:8443/auth/login -H 'Content-Type: application/json' \
   -d '{"mail":"user@example.com","password":"Example login password"}'
 
-# Подставьте token из ответа входа.
-core https://core-tls:8443/devices -H 'Authorization: Bearer <token>' \
+# В Bash введите token из ответа входа без секрета в history.
+set +x
+read -r -s -p 'User token: ' IOT_USER_TOKEN
+printf '\n'
+core https://core-tls:8443/devices -H "Authorization: Bearer $IOT_USER_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"name":"esp32","notifications_enabled":true}'
 ```
+
+## Токен устройства и приём телеметрии
+
+`POST /devices` возвращает `201`: обычный JSON устройства и `device_token`
+один раз. Токен — ровно 64 lowercase hex-символа (`[0-9a-f]{64}`). В БД
+хранится только SHA-256 digest; прочитать исходный токен повторно нельзя.
+`GET /devices`, `GET /devices/{id}` и `PUT /devices/{id}` возвращают boolean
+`credentials_configured` без `device_token` или digest.
+
+| Запрос с пользовательским bearer владельца | Ответ |
+| --- | --- |
+| `POST /devices/{id}/credentials` | `200`, `{device_id, device_token}` один раз; прежний токен перестаёт действовать |
+| `DELETE /devices/{id}/credentials` | `204`, credential отозван, ingress остановлен до выпуска нового токена |
+
+Оба пути доступны и с префиксом `/api/v1`. Без действующей user-сессии ответ
+`401`, для чужого или отсутствующего устройства — `404`.
+Вызовы используют **user token**, а не device token:
+
+```bash
+# IOT_USER_TOKEN прочитан скрыто в примере выше; 1 замените реальным ID.
+core https://core-tls:8443/devices/1/credentials -X POST \
+  -H "Authorization: Bearer $IOT_USER_TOKEN"
+# Сохраните новый device_token; предыдущий больше не действует.
+core https://core-tls:8443/devices/1/credentials -X DELETE \
+  -H "Authorization: Bearer $IOT_USER_TOKEN"
+unset IOT_USER_TOKEN
+```
+
+Это два отдельных действия: DELETE после ротации отзывает и только что
+выпущенный токен. Для отправки снова выпустите credential.
+
+Адаптер принимает `POST /telemetry` с JSON `{device_id, data}` и заголовком
+`Authorization: Bearer $IOT_DEVICE_TOKEN`. Он включает `device_token` внутрь
+зашифрованного JSON. Прямой клиент шифрует тот же объект:
+
+```json
+{
+  "device_id": 1,
+  "data": {"temperature": 22.5},
+  "device_token": "<64 lowercase hex-символа, полученные от API>"
+}
+```
+
+Используйте `TRAFFIC_KEY_HEX` и AES-256-GCM; пакет — Base64 от 12 байт nonce,
+16 байт tag и шифротекста. Отправьте `{"payload":"<Base64-пакет>"}` по HTTPS
+на `POST /api/v1/telemetry` (совместимый путь `/telemetry/encrypted`).
+Поле `device_token` снаружи пакета или заголовок user token не заменяют
+credential внутри GCM. Для существующего устройства без действующего device
+credential ответ `401`, для отсутствующего устройства с владельцем — `404`.
+Старый токен после ротации или отзыва отклоняется.
+
+Примеры скрытого чтения `IOT_DEVICE_TOKEN` и USB-передачи — в
+[общей инструкции](../README.md#запуск-всех-контейнеров) и
+[инструкции адаптера](../http-adapter/README.md). HTTP-порт адаптера предназначен
+для локального доверенного хоста. Для LAN используйте HTTPS reverse proxy
+или зашифрованный VPN с ограниченным доступом к ingress; публикация HTTP на
+`0.0.0.0` или LAN-IP раскрывает bearer в обычной сети.
+
+## Защита от replay
+
+Core вычисляет SHA-256 проверенного GCM-пакета и сохраняет fingerprint в
+`telemetry_replay_receipts` атомарно с измерением. Повтор принятого пакета при
+действующем credential возвращает `409`; новое измерение и повторная оценка
+правил не создаются. При откате записи измерения receipt также откатывается.
+Receipts постоянные: без TTL и каскадного удаления при удалении истории,
+устройства или владельца. Без подписанного срока действия пакета их нельзя
+безопасно очищать.
+
+Одинаковый JSON, снова отправленный адаптеру, шифруется с новым nonce и
+считается новым измерением. Device bearer и replay-защита не обеспечивают
+идемпотентность JSON POST; автоматический повтор после неопределённого
+результата может создать второе измерение.
 
 ## Версионированный REST API
 
@@ -163,4 +251,5 @@ WHERE id = :'target_user_id'::bigint AND password_hash IS NULL;
 Неверный тип, отсутствующее обязательное или неизвестное поле дают `400`
 до сохранения телеметрии и оценки правил. Пустая схема принимает любой объект.
 При обновлении без `api_protocol` или `telemetry_fields` существующие
-настройки сохраняются; старые клиенты продолжают работать.
+настройки сохраняются. Контракт приёма телеметрии изменился: старому клиенту
+требуется добавить обязательный device credential.
