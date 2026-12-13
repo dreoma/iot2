@@ -188,6 +188,7 @@ code { overflow-wrap: anywhere; }
 .dialog-heading .eyebrow { font-size: .75rem; color: var(--muted); margin-bottom: 6px; }
 .dialog-heading h2 { font-size: 1.4rem; letter-spacing: -.045em; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); padding-top: 20px; }
+.device-delete-button { margin-right: auto; }
 .schema-editor { border: 1px solid var(--line); background: #101011; padding: 18px; }
 .schema-editor .section-heading { align-items: flex-start; margin-bottom: 14px; }
 .schema-editor .section-heading .subtle { font-size: .75rem; margin-top: 5px; }
@@ -299,6 +300,7 @@ code { overflow-wrap: anywhere; }
   .remove-field { grid-column: 3; grid-row: 1; }
   .dialog-actions { flex-wrap: wrap; }
   .dialog-actions .button { flex: 1; padding: 10px; font-size: .75rem; }
+  .dialog-actions .device-delete-button { flex-basis: 100%; }
   .panel-body { padding: 18px; }
   .toast { bottom: 14px; right: 14px; font-size: .75rem; padding-left: 12px; }
   .toast > span { display: none; }

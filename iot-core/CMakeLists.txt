@@ -14,6 +14,7 @@ pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 
 add_executable(iot-core
     src/main.cpp
+    src/services/telemetry_watchdog.cpp
     src/routes/user_routes.cpp
     src/routes/device_routes.cpp
     src/routes/rule_routes.cpp

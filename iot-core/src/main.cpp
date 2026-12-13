@@ -4,6 +4,7 @@
 #include "notifications/EmailNotifier.h"
 #include "services/NotificationService.h"
 #include "services/RuleEvaluationService.h"
+#include "services/telemetry_watchdog.h"
 #include "crypto/decoder.h"
 #include "services/auth.h"
 #include "repositories/user_repository.h"
@@ -89,6 +90,12 @@ int main(int argc, char **argv)
         evaluations->start(drogon::app().getDbClient("postgres"), drogon::app().getDbClient("rules"));
         notifications->startPersistentDelivery(drogon::app().getDbClient("rules"),
                                                 drogon::app().getDbClient("postgres"));
+        auto checkSilence = [notifications, mainDb = drogon::app().getDbClient("postgres"),
+                             rulesDb = drogon::app().getDbClient("rules")] {
+            checkTelemetrySilence(mainDb, rulesDb, notifications);
+        };
+        checkSilence();
+        drogon::app().getLoop()->runEvery(30.0, std::move(checkSilence));
     });
     if (telegram)
         drogon::app().registerBeginningAdvice([telegram] {

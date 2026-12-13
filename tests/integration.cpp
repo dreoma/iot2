@@ -174,11 +174,15 @@ void verifyEmail(const std::string& recipient, const std::string& message, Id de
         const auto plain = text(full.at("Text"));
         const auto html = text(full.at("HTML"));
         foundMessage |= plain.find(message) != std::string::npos && html.find(message) != std::string::npos;
-        for (const auto& value : {std::string("updated"), std::string("→"), "ID " + id(device), "#" + id(user),
-                                  std::string("Измерение: #"), std::string("Правило: #")})
+        for (const auto* value : {"updated", "→", "Условие: ", "Время события: "})
             require(plain.find(value) != std::string::npos, "Mailpit text is missing notification context");
-        for (const auto* value : {"ID измерения", "ID владельца", "Условие"})
+        for (const auto* value : {"Условие", "Предыдущее значение", "Время"})
             require(html.find(value) != std::string::npos, "Mailpit HTML is missing notification context");
+        for (const auto* label : {"ID устройства", "ID измерения", "ID правила", "ID владельца"})
+            require(html.find(label) == std::string::npos, "Mailpit HTML includes an internal ID");
+        require(plain.find(" (ID ") == std::string::npos && plain.find("Измерение: #") == std::string::npos &&
+                plain.find("Правило: #") == std::string::npos && plain.find("Владелец: #") == std::string::npos,
+                "Mailpit text includes an internal ID");
     }
     require(foundMessage, "Mailpit message is missing the configured rule text");
     std::cout << "OK: 4 rule notifications delivered through SMTP; text + HTML verified in Mailpit\n";

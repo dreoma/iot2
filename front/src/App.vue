@@ -101,7 +101,7 @@ async function refresh() {
       if (currentToken !== token.value || currentRevision !== revision) return
       rules.value = lists.flat().sort((a, b) => b.id - a.id); rulesReady.value = true; ruleError.value = ''
     } catch (error) {
-      if (!handlePrivateError(error, currentToken)) ruleError.value = 'Не удалось загрузить правила. ' + errorMessage(error)
+      if (!handlePrivateError(error, currentToken) && currentRevision === revision) ruleError.value = 'Не удалось загрузить правила. ' + errorMessage(error)
     }
   } catch (error) {
     if (!handlePrivateError(error, currentToken)) syncError.value = errorMessage(error)
@@ -124,6 +124,14 @@ function deviceSaved(device, editing, issuedToken) {
   if (!editing) { view.value = 'devices'; openDevice(device.id); detailTab.value = 'connection' }
   if (!editing && !logoutBusy.value) deviceToken.value?.open(device.id, issuedToken)
   notify(editing ? 'Настройки устройства сохранены.' : 'Устройство создано. Можно отправлять данные и добавлять правила.')
+}
+function deviceRemoved(id) {
+  revision++
+  devices.value = devices.value.filter((device) => device.id !== id)
+  rules.value = rules.value.filter((rule) => rule.device_id !== id)
+  if (ruleDevice.value === id) ruleDevice.value = 'all'
+  if (selectedId.value === id) selectedId.value = null
+  notify('Устройство удалено.')
 }
 async function mutateCredentials(device, revoke = false) {
   if (credentialBusy.value !== null || logoutBusy.value || !ownsDevice(device, profile.value)) return
@@ -277,7 +285,7 @@ onUnmounted(() => { window.removeEventListener('keydown', shortcut); window.clea
       </template>
     </div></main>
     <DeviceToken ref="deviceToken" />
-    <DeviceEditor ref="deviceEditor" :token="token" @saved="deviceSaved" @auth-error="handlePrivateError" /><RuleEditor ref="ruleEditor" :token="token" :devices="devices" @saved="ruleSaved" @auth-error="handlePrivateError" />
+    <DeviceEditor ref="deviceEditor" :token="token" :profile="profile" @saved="deviceSaved" @removed="deviceRemoved" @auth-error="handlePrivateError" /><RuleEditor ref="ruleEditor" :token="token" :devices="devices" @saved="ruleSaved" @auth-error="handlePrivateError" />
   </div>
   <div v-if="toast" class="toast" role="status"><Icon name="check" :size="18" />{{ toast }}<button type="button" class="icon-button" aria-label="Закрыть сообщение" @click="toast = ''"><Icon name="close" :size="16" /></button></div>
 </template>

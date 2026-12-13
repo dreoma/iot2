@@ -52,6 +52,8 @@ services:
       - ./iot-core/db/device_configuration.sql:/migrations/device_configuration.sql:ro
       - ./iot-core/db/device_credentials.sql:/migrations/device_credentials.sql:ro
       - ./iot-core/db/telemetry_rule_jobs.sql:/migrations/telemetry_rule_jobs.sql:ro
+      - ./iot-core/db/telemetry_watchdog.sql:/migrations/telemetry_watchdog.sql:ro
+      - ./iot-core/db/telemetry_watchdog_notifications.sql:/migrations/telemetry_watchdog_notifications.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -60,11 +62,12 @@ services:
           -f /migrations/telemetry_context.sql -f /migrations/telemetry_replay.sql \
           -f /migrations/user_auth.sql -f /migrations/telegram_registration.sql \
           -f /migrations/device_configuration.sql -f /migrations/device_credentials.sql \
-          -f /migrations/telemetry_rule_jobs.sql -f /migrations/timescaledb.sql
+          -f /migrations/telemetry_rule_jobs.sql -f /migrations/timescaledb.sql \
+          -f /migrations/telemetry_watchdog.sql
         export PGPASSWORD="$$IOT_RULES_DB_PASSWORD"
         psql -h rules-db -U rules_user -d iot_rules -v ON_ERROR_STOP=1 \
           -f /migrations/notification_context.sql -f /migrations/notification_delivery.sql \
-          -f /migrations/rule_notification_interval.sql
+          -f /migrations/rule_notification_interval.sql -f /migrations/telemetry_watchdog_notifications.sql
 
   iot-core:
     build:

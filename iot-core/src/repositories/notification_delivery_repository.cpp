@@ -24,18 +24,24 @@ Notification messageFrom(const Json::Value &context)
     const auto &rule = context["rule"];
     const auto &data = context["telemetry"]["data"];
     const auto &previous = context["telemetry"]["previous_data"];
+    n.telemetrySilence = context["type"] == "telemetry_silence";
     n.userId = context["user"]["id"].asInt64();
     n.deviceId = context["device"]["id"].asInt64();
     n.telemetryId = context["telemetry"]["id"].asInt64();
     n.ruleId = rule["id"].asInt64();
     n.field = rule["field"].asString();
     n.message = rule["message"].asString();
-    n.condition = n.field + " " + rule["operator"].asString();
-    if (rule["operator"] != "changed")
-        n.condition += " " + Json::writeString(Json::StreamWriterBuilder(), rule["threshold"]);
-    n.previousValue = Json::writeString(Json::StreamWriterBuilder(), previous[n.field]);
-    n.currentValue = Json::writeString(Json::StreamWriterBuilder(), data[n.field]);
-    if (data[n.field].isNumeric()) n.value = data[n.field].asDouble();
+    if (!n.telemetrySilence) {
+        n.ruleOperator = rule["operator"].asString();
+        n.condition = n.field + " " + n.ruleOperator;
+        if (n.ruleOperator != "changed") {
+            n.ruleThreshold = Json::writeString(Json::StreamWriterBuilder(), rule["threshold"]);
+            n.condition += " " + n.ruleThreshold;
+        }
+        n.previousValue = Json::writeString(Json::StreamWriterBuilder(), previous[n.field]);
+        n.currentValue = Json::writeString(Json::StreamWriterBuilder(), data[n.field]);
+        if (data[n.field].isNumeric()) n.value = data[n.field].asDouble();
+    }
     n.sensorId = std::to_string(n.deviceId);
     n.deviceName = context["device"]["name"].asString();
     n.time = context["occurred_at"].asString();
@@ -69,7 +75,7 @@ bool NotificationDeliveryRepository::deliverOne(INotifier &notifier)
                 lease_until=clock_timestamp()+interval '60 seconds'
             FROM candidate c WHERE d.notification_id=c.notification_id AND d.channel=c.channel
             RETURNING d.notification_id, d.attempts
-        ) SELECT c.notification_id, c.attempts, n.context FROM claimed c
+        ) SELECT c.notification_id, c.attempts, n.context, n.message FROM claimed c
           JOIN notifications n ON n.id=c.notification_id
     )SQL", channel);
     if (rows.empty()) return false;
@@ -81,8 +87,11 @@ bool NotificationDeliveryRepository::deliverOne(INotifier &notifier)
     Notification message;
     try {
         message = messageFrom(parseContext(rows[0]["context"].as<std::string>()));
-        eligible = message.userId > 0 && message.deviceId > 0 && message.ruleId > 0 &&
-                   message.telemetryId > 0 && !message.field.empty();
+        message.notificationId = id;
+        if (message.telemetrySilence) message.message = rows[0]["message"].as<std::string>();
+        eligible = message.userId > 0 && message.deviceId > 0 &&
+                   (message.telemetrySilence ? !message.message.empty() && !message.time.empty() :
+                    message.ruleId > 0 && message.telemetryId > 0 && !message.field.empty());
     } catch (...) {}  // Malformed snapshots are terminal, not an endless retry.
     if (eligible) {
         // Deleted/transferred devices and disabled notifications cancel queued delivery.

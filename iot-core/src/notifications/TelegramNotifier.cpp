@@ -1,5 +1,6 @@
 
 #include "TelegramNotifier.h"
+#include "NotificationFormat.h"
 #include "repositories/user_repository.h"
 #include "services/auth.h"
 #include <chrono>
@@ -110,15 +111,19 @@ bool TelegramNotifier::send(const Notification& n) {
 DeliveryOutcome TelegramNotifier::deliver(const Notification& n) {
     if (n.telegramChatId.empty()) return DeliveryOutcome::PermanentFailure;
     std::ostringstream t;
-    t << "📡 <b>Сработало правило</b>\n" << esc(n.message) << "\n"
-      << "Устройство: <b>" << esc(n.deviceName) << "</b> (ID " << n.deviceId << ")\n"
-      << "Измерение: #" << n.telemetryId << "\n"
-      << "Правило: #" << n.ruleId << ", " << esc(n.condition) << "\n"
-      << "Поле: " << esc(n.field) << "\n"
-      << "Изменение: <b>" << esc(n.previousValue) << " → " << esc(n.currentValue) << "</b>\n"
-      << "Владелец: #" << n.userId << ", " << esc(n.email) << "\n"
-      << "Время события: " << esc(n.time);
-     try {
+    t << (n.telemetrySilence ? "⚠️ <b>Нет телеметрии</b>" : "🔔 <b>Сработало правило</b>")
+      << "\n<b>" << esc(n.deviceName) << "</b> · #" << n.deviceId
+      << "\n\n" << esc(n.message);
+
+    if (!n.telemetrySilence) {
+        t << "\n\n<b>Показание</b>  " << esc(std::string(notification_format::fieldLabel(n.field))) << " · ";
+        if (!n.previousValue.empty() && n.previousValue != "null")
+            t << esc(notification_format::displayValue(n.previousValue)) << " → ";
+        t << "<b>" << esc(notification_format::displayValue(n.currentValue)) << "</b>"
+          << "\n<b>Условие</b>  " << esc(notification_format::displayCondition(n));
+    }
+    t << "\n\n🕒 " << esc(notification_format::displayTime(n.time));
+    try {
         TgBot::SendMessageArgs args;
         args.chatId = std::stoll(n.telegramChatId);
         args.text = t.str();

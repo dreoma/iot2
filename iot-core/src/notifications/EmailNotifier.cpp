@@ -72,7 +72,7 @@ DeliveryOutcome EmailNotifier::deliver(const Notification& n) {
       << "From: <" << cfg_.from << ">\r\n"
       << "To: <" << n.email << ">\r\n"
       << "Message-ID: <iot." << n.userId << '.' << n.deviceId << '.' << n.ruleId << '.'
-      << n.telemetryId << "@local.invalid>\r\n"
+      << (n.telemetrySilence ? n.notificationId : n.telemetryId) << "@local.invalid>\r\n"
       << "Subject: =?UTF-8?B?" << base64(email_tpl::subject(n)) << "?=\r\n"
       << "MIME-Version: 1.0\r\n"
       << "Content-Type: multipart/alternative; boundary=\"" << b << "\"\r\n\r\n"

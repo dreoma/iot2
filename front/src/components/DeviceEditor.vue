@@ -1,13 +1,16 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { errorMessage, request } from '../api.js'
-import { fieldTypes, protocols, publicDevice, sampleData } from '../device-config.js'
+import { fieldTypes, ownsDevice, protocols, publicDevice, sampleData } from '../device-config.js'
 import Icon from './Icon.vue'
 
-const props = defineProps({ token: { type: String, required: true } })
-const emit = defineEmits(['saved', 'auth-error'])
+const props = defineProps({ token: { type: String, required: true }, profile: Object })
+const emit = defineEmits(['saved', 'removed', 'auth-error'])
 const dialog = ref(null)
 const editing = ref(null)
+const confirmingRemoval = ref(false)
+const deleteButton = ref(null)
+const cancelDeleteButton = ref(null)
 const name = ref('')
 const protocol = ref('http-json')
 const notifications = ref(true)
@@ -31,12 +34,36 @@ function addField(preset = {}) {
 }
 function open(device = null) {
   editing.value = device
+  confirmingRemoval.value = false
   name.value = device?.name || ''
   protocol.value = device?.api_protocol || 'http-json'
   notifications.value = device?.notifications_enabled ?? true
   fields.value = (device?.telemetry_fields || []).map((field) => ({ required: true, unit: '', ...field, key: ++fieldId }))
   error.value = ''
   dialog.value.showModal()
+}
+async function confirmRemoval(confirming) {
+  confirmingRemoval.value = confirming
+  error.value = ''
+  await nextTick()
+  const button = confirming ? cancelDeleteButton.value : deleteButton.value
+  button?.focus()
+}
+async function remove() {
+  const device = editing.value
+  if (busy.value || !confirmingRemoval.value || !ownsDevice(device, props.profile)) return
+  const currentToken = props.token
+  busy.value = true
+  error.value = ''
+  try {
+    await request(`/devices/${device.id}`, { method: 'DELETE', token: currentToken })
+    if (currentToken !== props.token) return
+    dialog.value.close()
+    emit('removed', device.id)
+  } catch (cause) {
+    if (cause.status === 401) emit('auth-error', cause, currentToken)
+    else error.value = errorMessage(cause, { 404: 'Устройство больше недоступно.' })
+  } finally { busy.value = false }
 }
 async function save() {
   if (busy.value) return
@@ -68,8 +95,8 @@ defineExpose({ open, close: () => dialog.value?.close() })
 </script>
 
 <template>
-  <dialog ref="dialog" class="dialog device-dialog" aria-labelledby="device-editor-title" @cancel="busy && $event.preventDefault()">
-    <form class="form-stack" @submit.prevent="save">
+  <dialog ref="dialog" class="dialog device-dialog" :aria-labelledby="confirmingRemoval ? 'device-delete-title' : 'device-editor-title'" @cancel="busy && $event.preventDefault()">
+    <form v-show="!confirmingRemoval" class="form-stack" @submit.prevent="save">
       <div class="dialog-heading"><div><h2 id="device-editor-title">{{ editing ? 'Настроить устройство' : 'Новое устройство' }}</h2></div>
         <button type="button" class="icon-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()"><Icon name="close" /></button></div>
       <div class="form-columns">
@@ -95,7 +122,20 @@ defineExpose({ open, close: () => dialog.value?.close() })
       <details class="payload-preview"><summary>Предпросмотр данных <span>JSON</span></summary><pre>{{ preview }}</pre><p v-if="protocol === 'https-encrypted'" class="subtle">Для прямого HTTPS API этот JSON шифруется AES-256-GCM и передаётся в поле payload.</p></details>
       <label class="checkbox"><input v-model="notifications" type="checkbox" :disabled="busy" /><span>Разрешить уведомления по правилам</span></label>
       <p v-if="error" class="message error" role="alert">{{ error }}</p>
-      <div class="dialog-actions"><button type="button" class="button secondary" :disabled="busy" @click="dialog.close()">Отмена</button><button class="button primary" :disabled="busy">{{ busy ? 'Сохранение…' : editing ? 'Сохранить изменения' : 'Создать устройство' }}</button></div>
+      <div class="dialog-actions">
+        <button v-if="ownsDevice(editing, profile)" ref="deleteButton" type="button" class="button secondary danger device-delete-button" :disabled="busy" @click="confirmRemoval(true)"><Icon name="trash" :size="17" />Удалить устройство</button>
+        <button type="button" class="button secondary" :disabled="busy" @click="dialog.close()">Отмена</button>
+        <button class="button primary" :disabled="busy">{{ busy ? 'Сохранение…' : editing ? 'Сохранить изменения' : 'Создать устройство' }}</button>
+      </div>
     </form>
+    <div v-if="confirmingRemoval" class="form-stack">
+      <div class="dialog-heading"><h2 id="device-delete-title">Удалить устройство?</h2></div>
+      <p>Устройство «{{ editing.name }}» и его показания будут удалены без возможности восстановления.</p>
+      <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      <div class="dialog-actions">
+        <button ref="cancelDeleteButton" type="button" class="button secondary" :disabled="busy" @click="confirmRemoval(false)">Отмена</button>
+        <button type="button" class="button secondary danger" :disabled="busy" @click="remove">{{ busy ? 'Удаление…' : 'Удалить устройство' }}</button>
+      </div>
+    </div>
   </dialog>
 </template>

@@ -24,6 +24,10 @@ struct Notification {
     std::string userName;
     std::string email;
     std::string telegramChatId;
+    bool telemetrySilence = false;
+    int64_t notificationId = 0;
+    std::string ruleOperator;
+    std::string ruleThreshold;
 };
 
 enum class DeliveryOutcome { Sent, RetryableFailure, PermanentFailure };

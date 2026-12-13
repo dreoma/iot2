@@ -63,7 +63,8 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.port.empty() || !options.deviceId)
         throw std::invalid_argument("--port and --device-id are required");
-    if (!options.url.starts_with("http://") && !options.url.starts_with("https://"))
+    const std::string_view url = options.url;
+    if (url.substr(0, 7) != "http://" && url.substr(0, 8) != "https://")
         throw std::invalid_argument("--url must use HTTP or HTTPS");
     return options;
 }
